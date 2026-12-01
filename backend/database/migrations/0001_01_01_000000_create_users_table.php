@@ -17,8 +17,14 @@ return new class extends Migration
             $table->string('email')->unique();
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password');
+            $table->string('phone', 20)->nullable()->index();
+            $table->string('avatar')->nullable();
+            $table->string('address')->nullable();
+            $table->enum('role', ['customer', 'staff', 'admin'])->default('customer')->index();
+            $table->enum('status', ['active', 'inactive', 'banned'])->default('active')->index();
             $table->rememberToken();
             $table->timestamps();
+            $table->softDeletes();
         });
 
         Schema::create('password_reset_tokens', function (Blueprint $table) {
