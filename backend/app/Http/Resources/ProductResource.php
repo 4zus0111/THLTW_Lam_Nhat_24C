@@ -29,6 +29,7 @@ class ProductResource extends JsonResource
             'warranty_months' => $this->warranty_months,
             'specifications' => $this->specifications ?? [],
             'is_featured' => $this->is_featured,
+            'is_active' => $this->is_active,
             'sold_count' => $this->sold_count,
             'rating_avg' => $this->rating_avg,
             'rating_count' => $this->rating_count,
