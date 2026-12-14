@@ -2,14 +2,18 @@
 
 namespace App\Models;
 
+use App\Traits\HasSlug;
+use Database\Factories\BrandFactory;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Brand extends Model
 {
-    use SoftDeletes;
+    /** @use HasFactory<BrandFactory> */
+    use HasFactory, HasSlug, SoftDeletes;
 
     protected $fillable = [
         'name',
