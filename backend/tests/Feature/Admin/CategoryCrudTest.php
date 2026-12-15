@@ -134,6 +134,60 @@ class CategoryCrudTest extends TestCase
         $this->assertNotSoftDeleted($child);
     }
 
+    public function test_admin_lists_trashed_restores_and_force_deletes_category(): void
+    {
+        $category = Category::factory()->create(['name' => 'Phụ kiện']);
+        $category->delete();
+
+        $this->actingAsAdmin()
+            ->getJson('/api/v1/admin/categories/trashed')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $category->id);
+
+        $this->actingAsAdmin()
+            ->patchJson("/api/v1/admin/categories/{$category->id}/restore")
+            ->assertOk()
+            ->assertJsonPath('data.id', $category->id);
+        $this->assertNotSoftDeleted($category);
+
+        $category->delete();
+        $this->actingAsAdmin()
+            ->deleteJson("/api/v1/admin/categories/{$category->id}/force")
+            ->assertOk();
+        $this->assertDatabaseMissing('categories', ['id' => $category->id]);
+    }
+
+    public function test_restore_child_category_is_blocked_when_parent_is_deleted(): void
+    {
+        $parent = Category::factory()->create();
+        $child = Category::factory()->create(['parent_id' => $parent->id]);
+        $child->delete();
+        $parent->delete();
+
+        $this->actingAsAdmin()
+            ->patchJson("/api/v1/admin/categories/{$child->id}/restore")
+            ->assertConflict()
+            ->assertJsonPath('code', 'PARENT_DELETED');
+
+        $this->assertSoftDeleted($child);
+    }
+
+    public function test_force_delete_is_blocked_when_trashed_category_has_trashed_product(): void
+    {
+        $category = Category::factory()->create();
+        $product = Product::factory()->create(['category_id' => $category->id]);
+        $product->delete();
+        $category->delete();
+
+        $this->actingAsAdmin()
+            ->deleteJson("/api/v1/admin/categories/{$category->id}/force")
+            ->assertConflict()
+            ->assertJsonPath('code', 'RESOURCE_IN_USE');
+
+        $this->assertDatabaseHas('categories', ['id' => $category->id]);
+    }
+
     private function actingAsAdmin(): static
     {
         return $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']));

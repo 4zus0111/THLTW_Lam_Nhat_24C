@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\BusinessException;
 use App\Models\Category;
+use App\Models\Product;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -15,11 +16,21 @@ class CategoryService
     /**
      * @param  array<string, mixed>  $filters
      */
-    public function paginate(array $filters): LengthAwarePaginator
+    public function paginate(array $filters, bool $onlyTrashed = false): LengthAwarePaginator
     {
         $query = Category::query()
             ->with(['parent'])
             ->withCount(['products', 'children']);
+        $sortable = self::SORTABLE_COLUMNS;
+        $defaultSort = 'sort_order';
+
+        if ($onlyTrashed) {
+            $query->onlyTrashed()->with([
+                'parent' => fn ($relation) => $relation->withTrashed(),
+            ]);
+            $sortable[] = 'deleted_at';
+            $defaultSort = '-deleted_at';
+        }
 
         $keyword = is_string($filters['q'] ?? null) ? trim($filters['q']) : '';
         if ($keyword !== '') {
@@ -43,12 +54,13 @@ class CategoryService
             }
         }
 
-        $sort = is_string($filters['sort'] ?? null) ? $filters['sort'] : 'sort_order';
+        $sort = is_string($filters['sort'] ?? null) ? $filters['sort'] : $defaultSort;
         $column = ltrim($sort, '-');
         $direction = str_starts_with($sort, '-') ? 'desc' : 'asc';
 
-        if (! in_array($column, self::SORTABLE_COLUMNS, true)) {
-            [$column, $direction] = ['sort_order', 'asc'];
+        if (! in_array($column, $sortable, true)) {
+            $column = ltrim($defaultSort, '-');
+            $direction = str_starts_with($defaultSort, '-') ? 'desc' : 'asc';
         }
 
         $perPage = min(max((int) ($filters['per_page'] ?? 12), 1), 100);
@@ -113,6 +125,42 @@ class CategoryService
             }
 
             $category->delete();
+        });
+    }
+
+    public function restore(int $id): Category
+    {
+        return DB::transaction(function () use ($id): Category {
+            $category = Category::onlyTrashed()->lockForUpdate()->findOrFail($id);
+
+            if ($category->parent_id !== null && ! $category->parent()->exists()) {
+                throw new BusinessException(
+                    'PARENT_DELETED',
+                    'Danh mục cha đã bị xóa, không thể khôi phục.',
+                    409,
+                );
+            }
+
+            $category->restore();
+
+            return $this->load($category);
+        });
+    }
+
+    public function forceDelete(int $id): void
+    {
+        DB::transaction(function () use ($id): void {
+            $category = Category::onlyTrashed()->lockForUpdate()->findOrFail($id);
+
+            if (Category::withTrashed()->where('parent_id', $id)->exists() || Product::withTrashed()->where('category_id', $id)->exists()) {
+                throw new BusinessException(
+                    'RESOURCE_IN_USE',
+                    'Danh mục đã có danh mục con hoặc sản phẩm liên kết, không thể xóa vĩnh viễn.',
+                    409,
+                );
+            }
+
+            $category->forceDelete();
         });
     }
 
