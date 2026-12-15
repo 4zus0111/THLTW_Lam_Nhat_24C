@@ -19,9 +19,20 @@ class ProductService
     /**
      * @param  array<string, mixed>  $filters
      */
-    public function paginate(array $filters): LengthAwarePaginator
+    public function paginate(array $filters, bool $onlyTrashed = false): LengthAwarePaginator
     {
         $query = Product::query()->with(['category', 'brand', 'images']);
+        $sortable = self::SORTABLE_COLUMNS;
+        $defaultColumn = 'created_at';
+
+        if ($onlyTrashed) {
+            // A trashed product may point to a category or brand that was deleted later.
+            $query->onlyTrashed()->with([
+                'category' => fn ($relation) => $relation->withTrashed(),
+                'brand' => fn ($relation) => $relation->withTrashed(),
+            ]);
+            $sortable[] = $defaultColumn = 'deleted_at';
+        }
 
         $keyword = is_string($filters['q'] ?? null) ? trim($filters['q']) : '';
         if ($keyword !== '') {
@@ -44,12 +55,12 @@ class ProductService
             }
         }
 
-        $sort = is_string($filters['sort'] ?? null) ? $filters['sort'] : '-created_at';
+        $sort = is_string($filters['sort'] ?? null) ? $filters['sort'] : '-'.$defaultColumn;
         $column = ltrim($sort, '-');
         $direction = str_starts_with($sort, '-') ? 'desc' : 'asc';
 
-        if (! in_array($column, self::SORTABLE_COLUMNS, true)) {
-            [$column, $direction] = ['created_at', 'desc'];
+        if (! in_array($column, $sortable, true)) {
+            [$column, $direction] = [$defaultColumn, 'desc'];
         }
 
         $perPage = min(max((int) ($filters['per_page'] ?? 12), 1), 100);
@@ -136,6 +147,62 @@ class ProductService
             DB::table('wishlist_items')->where('product_id', $product->getKey())->delete();
             $product->delete();
         });
+    }
+
+    public function restore(int $id): Product
+    {
+        return DB::transaction(function () use ($id): Product {
+            $product = Product::onlyTrashed()->lockForUpdate()->findOrFail($id);
+
+            if (! $product->category()->exists()) {
+                throw new BusinessException(
+                    'PARENT_DELETED',
+                    'Danh mục của sản phẩm đã bị xóa, không thể khôi phục.',
+                    409,
+                );
+            }
+
+            if ($product->brand_id !== null && ! $product->brand()->exists()) {
+                throw new BusinessException(
+                    'PARENT_DELETED',
+                    'Thương hiệu của sản phẩm đã bị xóa, không thể khôi phục.',
+                    409,
+                );
+            }
+
+            $product->restore();
+
+            return $this->load($product);
+        });
+    }
+
+    /**
+     * Only trashed products without order or stock history can be removed for good.
+     */
+    public function forceDelete(int $id): void
+    {
+        $paths = DB::transaction(function () use ($id): array {
+            $product = Product::onlyTrashed()->lockForUpdate()->findOrFail($id);
+
+            foreach (['order_items', 'stock_movements', 'stock_document_items'] as $table) {
+                if (DB::table($table)->where('product_id', $id)->exists()) {
+                    throw new BusinessException(
+                        'RESOURCE_IN_USE',
+                        'Sản phẩm đã có lịch sử đơn hàng hoặc kho, không thể xóa vĩnh viễn.',
+                        409,
+                    );
+                }
+            }
+
+            $paths = $product->images()->pluck('path')->all();
+
+            // Images, cart items, wishlist items and reviews are removed by cascading foreign keys.
+            $product->forceDelete();
+
+            return $paths;
+        });
+
+        $this->deleteUnusedFiles($paths);
     }
 
     public function load(Product $product): Product

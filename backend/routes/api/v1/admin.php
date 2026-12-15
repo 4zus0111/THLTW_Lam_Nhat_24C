@@ -19,6 +19,16 @@ Route::prefix('admin')
             ->whereNumber('category')
             ->name('categories.status');
 
+        // Soft delete: trash, restore, permanent delete
+        Route::get('/products/trashed', [ProductController::class, 'trashed'])
+            ->name('products.trashed');
+        Route::patch('/products/{id}/restore', [ProductController::class, 'restore'])
+            ->whereNumber('id')
+            ->name('products.restore');
+        Route::delete('/products/{id}/force', [ProductController::class, 'forceDestroy'])
+            ->whereNumber('id')
+            ->name('products.force-destroy');
+
         Route::apiResource('products', ProductController::class)->whereNumber('product');
         Route::patch('/products/{product}/status', [ProductController::class, 'toggleStatus'])
             ->whereNumber('product')
