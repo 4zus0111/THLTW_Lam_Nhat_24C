@@ -23,6 +23,13 @@ class ProductController extends Controller
         return ApiResponse::paginated(ProductResource::collection($products), $products, $request);
     }
 
+    public function trashed(Request $request): JsonResponse
+    {
+        $products = $this->productService->paginate($request->query(), onlyTrashed: true);
+
+        return ApiResponse::paginated(ProductResource::collection($products), $products, $request);
+    }
+
     public function store(StoreProductRequest $request): JsonResponse
     {
         $product = $this->productService->create($request->validated(), $request->user()?->id);
@@ -54,5 +61,19 @@ class ProductController extends Controller
         $this->productService->delete($product);
 
         return ApiResponse::ok(message: 'Đã xóa sản phẩm.');
+    }
+
+    public function restore(int $id): JsonResponse
+    {
+        $product = $this->productService->restore($id);
+
+        return ApiResponse::ok(new ProductResource($product), 'Đã khôi phục sản phẩm.');
+    }
+
+    public function forceDestroy(int $id): JsonResponse
+    {
+        $this->productService->forceDelete($id);
+
+        return ApiResponse::ok(message: 'Đã xóa vĩnh viễn sản phẩm.');
     }
 }
