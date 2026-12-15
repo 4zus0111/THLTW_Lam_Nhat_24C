@@ -108,6 +108,45 @@ class BrandCrudTest extends TestCase
         $this->assertNotSoftDeleted($brand);
     }
 
+    public function test_admin_lists_trashed_restores_and_force_deletes_brand(): void
+    {
+        $brand = Brand::factory()->create(['name' => 'Razer']);
+        $brand->delete();
+
+        $this->actingAsAdmin()
+            ->getJson('/api/v1/admin/brands/trashed')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $brand->id);
+
+        $this->actingAsAdmin()
+            ->patchJson("/api/v1/admin/brands/{$brand->id}/restore")
+            ->assertOk()
+            ->assertJsonPath('data.id', $brand->id);
+        $this->assertNotSoftDeleted($brand);
+
+        $brand->delete();
+        $this->actingAsAdmin()
+            ->deleteJson("/api/v1/admin/brands/{$brand->id}/force")
+            ->assertOk();
+        $this->assertDatabaseMissing('brands', ['id' => $brand->id]);
+    }
+
+    public function test_force_delete_is_blocked_when_trashed_brand_has_trashed_product(): void
+    {
+        $brand = Brand::factory()->create();
+        $product = Product::factory()->create(['brand_id' => $brand->id]);
+        $product->delete();
+        $brand->delete();
+
+        $this->actingAsAdmin()
+            ->deleteJson("/api/v1/admin/brands/{$brand->id}/force")
+            ->assertConflict()
+            ->assertJsonPath('code', 'RESOURCE_IN_USE');
+
+        $this->assertDatabaseHas('brands', ['id' => $brand->id]);
+    }
+
     private function actingAsAdmin(): static
     {
         return $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']));

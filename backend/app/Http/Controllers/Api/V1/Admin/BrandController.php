@@ -23,6 +23,13 @@ class BrandController extends Controller
         return ApiResponse::paginated(BrandResource::collection($brands), $brands, $request);
     }
 
+    public function trashed(Request $request): JsonResponse
+    {
+        $brands = $this->brandService->paginate($request->query(), onlyTrashed: true);
+
+        return ApiResponse::paginated(BrandResource::collection($brands), $brands, $request);
+    }
+
     public function store(StoreBrandRequest $request): JsonResponse
     {
         $brand = $this->brandService->create($request->validated());
@@ -54,5 +61,19 @@ class BrandController extends Controller
         $this->brandService->delete($brand);
 
         return ApiResponse::ok(message: 'Đã xóa thương hiệu.');
+    }
+
+    public function restore(int $id): JsonResponse
+    {
+        $brand = $this->brandService->restore($id);
+
+        return ApiResponse::ok(new BrandResource($brand), 'Đã khôi phục thương hiệu.');
+    }
+
+    public function forceDestroy(int $id): JsonResponse
+    {
+        $this->brandService->forceDelete($id);
+
+        return ApiResponse::ok(message: 'Đã xóa vĩnh viễn thương hiệu.');
     }
 }

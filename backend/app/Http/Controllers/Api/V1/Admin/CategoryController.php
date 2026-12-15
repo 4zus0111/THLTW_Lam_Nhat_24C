@@ -23,6 +23,13 @@ class CategoryController extends Controller
         return ApiResponse::paginated(CategoryResource::collection($categories), $categories, $request);
     }
 
+    public function trashed(Request $request): JsonResponse
+    {
+        $categories = $this->categoryService->paginate($request->query(), onlyTrashed: true);
+
+        return ApiResponse::paginated(CategoryResource::collection($categories), $categories, $request);
+    }
+
     public function store(StoreCategoryRequest $request): JsonResponse
     {
         $category = $this->categoryService->create($request->validated());
@@ -54,5 +61,19 @@ class CategoryController extends Controller
         $this->categoryService->delete($category);
 
         return ApiResponse::ok(message: 'Đã xóa danh mục.');
+    }
+
+    public function restore(int $id): JsonResponse
+    {
+        $category = $this->categoryService->restore($id);
+
+        return ApiResponse::ok(new CategoryResource($category), 'Đã khôi phục danh mục.');
+    }
+
+    public function forceDestroy(int $id): JsonResponse
+    {
+        $this->categoryService->forceDelete($id);
+
+        return ApiResponse::ok(message: 'Đã xóa vĩnh viễn danh mục.');
     }
 }
