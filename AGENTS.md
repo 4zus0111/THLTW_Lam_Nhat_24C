@@ -13,7 +13,7 @@ It has two areas:
 1. **Storefront** for Guests (not logged in) and Members (logged in): browse, search, cart, checkout, order history, wishlist, reviews, articles, static pages, contact.
 2. **Admin back-office** for Administrators: catalog, content, orders, members, promotions, reviews, contacts, inventory, settings, dashboard.
 
-Original course scope: *Web Programming Practice (229221)* — every `FUNC-*` code in §18 maps to a concrete endpoint and screen. Extension features (wishlist, product reviews, Google login, CSV export, dashboard, guest order lookup, SEO, recently viewed) are marked **(ext)**.
+Original course scope: *Web Programming Practice (229221)* — every `FUNC-*` code in §18 maps to a concrete endpoint and screen. Extension features (wishlist, product reviews, Google login, CSV export, dashboard, guest order lookup, SEO, recently viewed, email verification by OTP) are marked **(ext)**.
 
 **Language rules**
 
@@ -48,7 +48,7 @@ Keep all UI strings in `frontend/src/messages/vi.js` and Laravel `lang/vi/*` so 
 | --- | --- |
 | Products | Simple products (no variants). One stock number per product. Domain: tech/hardware, with a flexible **specifications** key-value list. |
 | Categories | 2 levels (`parent_id`). Product has a gallery (multiple images, one primary). |
-| Cart | Server-side. Guest identified by HttpOnly cookie `cart_token`; member by `user_id`. Guest cart merges into member cart on login/register/Google login. |
+| Cart | Server-side. Guest identified by HttpOnly cookie `cart_token`; member by `user_id`. Guest cart merges into member cart on login/email verification/Google login. |
 | Checkout | Guest checkout allowed. Guests can look up an order by **order code + phone**. |
 | Payment | **COD** and **bank transfer via VietQR** (QR image from `img.vietqr.io`, admin confirms manually). No payment gateway. |
 | Shipping fee | Flat fee, free above a threshold. Both configurable in Settings. |
@@ -59,6 +59,7 @@ Keep all UI strings in `frontend/src/messages/vi.js` and Laravel `lang/vi/*` so 
 | Contact reply | Admin writes a reply → queued email to the customer → status `resolved`. |
 | Auth | Laravel Sanctum **SPA cookie auth** (HttpOnly session cookie + CSRF). Next.js proxies `/api/*` and `/sanctum/*` to Laravel → single origin. |
 | Roles | `admin`, `customer` in `users.role`. Middleware + Policies. |
+| Email OTP | Email verification and password reset use a **6-digit OTP** sent by email, **never a link** (§7.15). Members must verify before they get a session. Guest checkout needs no verification. |
 | Admin area | Same Next.js app, route group `/admin`, client-rendered, own layout, guarded. |
 | Rendering | Public pages SSR/ISR for SEO; interactive parts use TanStack Query; admin is fully client-side. |
 | Backend architecture | Thin controllers → FormRequest → **Service/Action** → Model → API Resource. **No Repository layer.** |
@@ -71,7 +72,7 @@ Keep all UI strings in `frontend/src/messages/vi.js` and Laravel `lang/vi/*` so 
 | Design | Minimal modern, one accent colour, soft radius, dark mode, **Be Vietnam Pro**, Vietnamese-only UI. |
 | Extensions | Dashboard, guest order lookup, SEO (metadata/sitemap/robots/JSON-LD), recently viewed + related products, **wishlist**, **product reviews**, **Google login**, **CSV export**. |
 
-Not in scope (do not build): variants/SKUs, multiple warehouses, supplier CRUD, payment gateways, shipping-carrier integration, returns/refunds, staff roles, activity log, i18n, email verification, multi-currency.
+Not in scope (do not build): variants/SKUs, multiple warehouses, supplier CRUD, payment gateways, shipping-carrier integration, returns/refunds, staff roles, activity log, i18n, SMS OTP, two-factor login, multi-currency.
 
 ---
 
@@ -110,6 +111,7 @@ Not in scope (do not build): variants/SKUs, multiple warehouses, supplier CRUD, 
 | Charts | shadcn `chart` (Recharts), loaded dynamically |
 | Rich text | `@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-link`, `@tiptap/extension-placeholder` (dynamic import, admin only) |
 | Carousel | `embla-carousel-react` (shadcn `carousel`) |
+| OTP input | `input-otp` (shadcn `input-otp`: paste and autofill for 6-digit codes) |
 | Font | `next/font/google` → **Be Vietnam Pro** (`subsets: ['vietnamese', 'latin']`) |
 | Lint/format | ESLint (flat config from create-next-app), Prettier + `prettier-plugin-tailwindcss` |
 
@@ -133,26 +135,25 @@ techstore/
 │   ├── app/
 │   │   ├── Console/Commands/      # CreateAdminUser, CleanupOrphanUploads, PruneStaleCarts
 │   │   ├── Enums/                 # UserRole, UserStatus, OrderStatus, PaymentStatus, PaymentMethod,
-│   │   │                          # PromotionType, ReviewStatus, ContactStatus, PostStatus,
+│   │   │                          # PromotionType, OtpPurpose, ReviewStatus, ContactStatus, PostStatus,
 │   │   │                          # MenuLocation, StockMovementType, StockDocumentType, StockExportReason
 │   │   ├── Exceptions/            # BusinessException (+ named subclasses)
 │   │   ├── Http/
 │   │   │   ├── Controllers/Api/V1/
-│   │   │   │   ├── Auth/          # Register, Login, Logout, Password, GoogleAuth, AdminAuth
+│   │   │   │   ├── Auth/          # Register, Login, Logout, EmailVerification, Password, GoogleAuth, AdminAuth
 │   │   │   │   ├── Storefront/    # Home, Category, Brand, Product, Review(list), Post, Page, Menu, Setting, Contact, Cart, Promotion, Order(checkout/lookup), Search, Sitemap
 │   │   │   │   ├── Member/        # Profile, Password, Order, Wishlist, Review
 │   │   │   │   └── Admin/         # Dashboard, Setting, Category, Brand, Product, PostCategory, Post, Page, MenuItem, Banner, Promotion, Order, Member, Review, Contact, StockDocument, StockMovement, Inventory, Upload, Export
 │   │   │   ├── Middleware/        # EnsureAdmin, EnsureAccountActive
 │   │   │   ├── Requests/          # grouped by domain: Auth/, Cart/, Order/, Admin/<Module>/...
 │   │   │   └── Resources/         # grouped by domain, *Resource + *Collection where needed
-│   │   ├── Mail/                  # OrderPlaced, OrderStatusChanged, ContactReplied (all ShouldQueue)
+│   │   ├── Mail/                  # OtpMail, OrderPlaced, OrderStatusChanged, ContactReplied (all ShouldQueue)
 │   │   ├── Models/
-│   │   ├── Notifications/         # ResetPasswordNotification (custom frontend URL)
 │   │   ├── Policies/              # OrderPolicy, ReviewPolicy
 │   │   ├── Services/              # CartService, CheckoutService, OrderService, StockService,
 │   │   │                          # PromotionService, ReviewService, WishlistService, UploadService,
 │   │   │                          # SettingService, DashboardService, PaymentInstructionService,
-│   │   │                          # MemberService, ContactService
+│   │   │                          # MemberService, ContactService, OtpService
 │   │   ├── Support/               # ApiResponse, Phone, OrderCodeGenerator, CsvExporter
 │   │   └── Traits/                # HasSlug, Filterable
 │   ├── bootstrap/app.php          # middleware aliases, exception rendering for /api/*
@@ -173,7 +174,7 @@ techstore/
         ├── app/
         │   ├── layout.js  not-found.js  error.js  loading.js  sitemap.js  robots.js  globals.css
         │   ├── (store)/           # storefront layout: header, footer, mini-cart
-        │   ├── (auth)/            # login, register, forgot-password, reset-password, auth/callback
+        │   ├── (auth)/            # login, register, verify-email, forgot-password, reset-password, auth/callback
         │   ├── (account)/         # guarded member area
         │   └── (admin)/admin/     # guarded admin area + admin/login (outside guard)
         ├── components/
@@ -238,7 +239,7 @@ npx shadcn@latest init
 npx shadcn@latest add button input textarea label select checkbox radio-group switch badge card \
   dialog alert-dialog sheet drawer dropdown-menu popover command tabs table pagination skeleton \
   separator avatar breadcrumb sidebar tooltip sonner form scroll-area accordion carousel \
-  chart calendar toggle toggle-group collapsible navigation-menu progress alert
+  chart calendar toggle toggle-group collapsible navigation-menu progress alert input-otp
 npm i @tanstack/react-query @tanstack/react-query-devtools @tanstack/react-table zustand axios \
   zod react-hook-form @hookform/resolvers next-themes date-fns
 npm i @tiptap/react @tiptap/starter-kit @tiptap/extension-image @tiptap/extension-link @tiptap/extension-placeholder
@@ -382,7 +383,7 @@ A product is **publicly visible** iff `product.is_active` AND its category (and 
 - Guest: cookie `cart_token` (UUID, HttpOnly, SameSite=Lax, 30 days) set lazily on first add. Member: `carts.user_id`.
 - Quantity per line: `1 … min(stock, 20)`. Adding beyond stock → `STOCK_INSUFFICIENT` (409) with `details.available`.
 - `GET /cart` returns lines + `issues[]` (product became inactive / out of stock / quantity > stock) + `subtotal`, `item_count`. Checkout is blocked while issues exist.
-- **Merge on login/register/Google callback:** add guest quantities to the member cart, cap by stock, delete guest cart, clear cookie.
+- **Merge on login / email verification / Google callback:** add guest quantities to the member cart, cap by stock, delete guest cart, clear cookie.
 - Scheduled `PruneStaleCarts`: delete guest carts untouched for 30+ days.
 
 ### 7.4 Promotions (coupons)
@@ -476,7 +477,7 @@ Blocked deletes return **409** with code `RESOURCE_IN_USE` and a Vietnamese reas
 ### 7.12 Member accounts
 
 - Locked members (`status = locked`) cannot log in; locking deletes their rows in `sessions`. `EnsureAccountActive` middleware also logs out a locked user on the next request.
-- Google login: match `google_id` → else match verified email and **link** → else create a `customer` with `password = null`. A Google-only user can set a password via "forgot password".
+- Google login: match `google_id` → else match the email (only if Google reports it verified) and **link** → else create a `customer` with `password = null`. Google accounts get `email_verified_at = now()`. When linking to an **unverified** account, also set `password = null` and delete its OTPs (someone else may have registered that email). A Google-only user can set a password via "forgot password".
 - Changing/resetting a password deletes the user's other sessions.
 
 ### 7.13 Contact form
@@ -487,6 +488,29 @@ Public form (name, email, phone optional, subject, message). Admin list filtered
 
 `site_name, logo, favicon, contact_email, contact_phone, contact_address, social_facebook, social_youtube, social_tiktok, seo_default_title, seo_default_description, seo_default_image, shipping_fee, free_shipping_threshold, low_stock_threshold, bank_code, bank_account_number, bank_account_name, bank_transfer_note_prefix`. Public endpoint exposes everything **except** `bank_*`; bank info is returned only inside the order response for `bank_transfer` orders.
 
+### 7.15 Email OTP (`OtpService`)
+
+Purposes (`OtpPurpose`): `verify_email`, `reset_password`. Constants live in `config/otp.php`.
+
+- Code: 6 digits from `random_int`, kept as a string (leading zeros allowed). Store only `Hash::make(code)`.
+- Valid for **10 minutes**, single use, max **5 wrong attempts**. One row per `(email, purpose)`: a new code replaces the old one and resets attempts.
+- Sending: at least **60 s** apart and at most **5 per hour** per `(email, purpose)`.
+- Verify under a row lock. A wrong attempt must stay counted: commit the increment **before** throwing.
+- Errors: `OTP_INVALID` (422), `OTP_EXPIRED` (422), `OTP_TOO_MANY_ATTEMPTS` (429; a new code is required).
+- Mail: `OtpMail` is queued and `ShouldBeEncrypted`, Vietnamese, shows the code and its lifetime, contains **no link**. Never log the code or return it in an API response.
+
+**Email verification**
+
+1. Register creates the user with `email_verified_at = null`, sends an OTP and does **not** log in.
+2. `POST /auth/email/verify` (`email`, `otp`) sets `email_verified_at`, logs in, regenerates the session and merges the guest cart.
+3. Login with correct credentials on an unverified account → `EMAIL_NOT_VERIFIED` (403), no session; send a code if the limits allow. The frontend goes to `/verify-email`.
+4. Seeders and `app:create-admin` set `email_verified_at`. A migration adding the column to existing data backfills existing users.
+
+**Password reset**
+
+1. `POST /auth/forgot-password` (`email`) always returns the same response. Store an OTP row and apply the same limits for any email; send mail only if the account exists.
+2. `POST /auth/reset-password` (`email`, `otp`, `password`, `password_confirmation`) sets the password, sets `email_verified_at` if null (ownership is proven) and deletes the user's sessions. It does not log in.
+
 ---
 
 ## 8. Database schema (MySQL, InnoDB, `utf8mb4_unicode_ci`)
@@ -495,7 +519,7 @@ Conventions: `snake_case` plural tables, `id` bigint unsigned PK, `created_at/up
 
 | Table | Columns & notes |
 | --- | --- |
-| `users` | name, email (unique), phone?, password?, role (`admin\|customer`), status (`active\|locked`), avatar?, google_id? (unique), address_line?, province_code?, province_name?, ward_code?, ward_name?, remember_token, deleted_at |
+| `users` | name, email (unique), email_verified_at?, phone?, password?, role (`admin\|customer`), status (`active\|locked`), avatar?, google_id? (unique), address_line?, province_code?, province_name?, ward_code?, ward_name?, remember_token, deleted_at |
 | `categories` | parent_id? (self FK, null on delete restrict), name, slug (unique), description?, image?, sort_order, is_featured, is_active, meta_title?, meta_description?, deleted_at |
 | `brands` | name, slug (unique), logo?, description?, is_active, deleted_at |
 | `products` | category_id FK, brand_id? FK, name, slug (unique), sku (unique), short_description?, description? (HTML), price, sale_price?, stock, low_stock_threshold?, warranty_months?, specifications (JSON: `[{label, value}]`), is_featured, is_active, sold_count, rating_avg decimal(3,2), rating_count, meta_title?, meta_description?, deleted_at. Indexes: (is_active, category_id), brand_id, price, created_at, sold_count |
@@ -519,7 +543,8 @@ Conventions: `snake_case` plural tables, `id` bigint unsigned PK, `created_at/up
 | `banners` | title, subtitle?, image, mobile_image?, link_url?, button_text?, sort_order, starts_at?, ends_at?, is_active |
 | `contacts` | name, email, phone?, subject, message, status, reply_content?, replied_by?, replied_at? |
 | `settings` | key (unique), value (text/JSON) |
-| framework | `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs`, `password_reset_tokens` |
+| `email_otps` | email, purpose (`verify_email\|reset_password`), code_hash, expires_at, attempts, last_sent_at, send_count, send_window_started_at, consumed_at?; unique (email, purpose) |
+| framework | `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` (remove `password_reset_tokens`) |
 
 Model rules: `$fillable` explicit (no `$guarded = []`), enum/array/datetime `casts()`, relations typed, `Model::preventLazyLoading(! app()->isProduction())`, `Model::shouldBeStrict()` in non-production. Slugs generated by `HasSlug` from `name`/`title` using `Str::slug` (handles Vietnamese `đ`) with numeric suffix on collision; slug uniqueness includes soft-deleted rows.
 
@@ -550,17 +575,17 @@ Model rules: `$fillable` explicit (no `$guarded = []`), enum/array/datetime `cas
 | HTTP | `code` examples |
 | --- | --- |
 | 401 | `UNAUTHENTICATED` |
-| 403 | `FORBIDDEN`, `ACCOUNT_LOCKED` |
+| 403 | `FORBIDDEN`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED` |
 | 404 | `NOT_FOUND` |
 | 409 | `STOCK_INSUFFICIENT`, `RESOURCE_IN_USE`, `ORDER_NOT_CANCELLABLE`, `ORDER_INVALID_TRANSITION`, `REVIEW_NOT_ELIGIBLE`, `REVIEW_ALREADY_EXISTS` |
 | 419 | `CSRF_MISMATCH` |
-| 422 | `VALIDATION_ERROR`, `PROMO_NOT_FOUND`, `PROMO_EXPIRED`, `PROMO_MIN_ORDER`, `PROMO_USAGE_LIMIT`, `CART_EMPTY`, `CART_HAS_ISSUES` |
-| 429 | `TOO_MANY_REQUESTS` |
+| 422 | `VALIDATION_ERROR`, `PROMO_NOT_FOUND`, `PROMO_EXPIRED`, `PROMO_MIN_ORDER`, `PROMO_USAGE_LIMIT`, `CART_EMPTY`, `CART_HAS_ISSUES`, `OTP_INVALID`, `OTP_EXPIRED` |
+| 429 | `TOO_MANY_REQUESTS`, `OTP_TOO_MANY_ATTEMPTS` |
 | 500 | `SERVER_ERROR` (no stack trace unless `APP_DEBUG`) |
 
 - Deletes return **200** with a `message` (not 204) so the UI can show it as a toast.
 - Use `JsonResource` classes for every response; never return Eloquent models or raw arrays. Eager-load relations; use `whenLoaded`/`whenCounted`.
-- Rate limits (`RateLimiter::for`): login 5/min per email+IP, register 5/min, forgot-password 3/min, contact 5/hour, order lookup 10/min, checkout 10/min, general API 120/min.
+- Rate limits (`RateLimiter::for`): login 5/min per email+IP, register 5/min, forgot-password 3/min, OTP verify/reset 10/min per IP, OTP resend 3/min (plus the per-email limits in §7.15), contact 5/hour, order lookup 10/min, checkout 10/min, general API 120/min.
 - Scramble generates OpenAPI at `/docs/api` (local only). Keep FormRequests and Resources type-annotated so docs stay accurate.
 
 ### 9.2 Auth/session flow (SPA)
@@ -601,7 +626,8 @@ Model rules: `$fillable` explicit (no `$guarded = []`), enum/array/datetime `cas
 | Method & path | Purpose |
 | --- | --- |
 | `POST /auth/register` · `POST /auth/login` · `POST /auth/logout` | Account session |
-| `POST /auth/forgot-password` · `POST /auth/reset-password` | Reset flow (link → `FRONTEND_URL/reset-password?token=&email=`) |
+| `POST /auth/email/verify` · `POST /auth/email/resend` | Verify email with OTP · send a new code (same response for any email) |
+| `POST /auth/forgot-password` · `POST /auth/reset-password` | Reset flow with OTP (§7.15) |
 | `GET /auth/google/redirect` · `GET /auth/google/callback` | Google OAuth (web routes) |
 | `GET /me` | Current user |
 
@@ -652,7 +678,7 @@ Checkout payload: `customer_name, customer_email, customer_phone, province_code,
 - **HTML content:** purify `description`, `content` fields with the configured purifier profile before saving (allow `p, h2–h4, ul, ol, li, strong, em, a[href|target|rel], img[src|alt], blockquote, table, code`).
 - **Enums:** backed string enums with `label()` (Vietnamese); resources output both `status` and `status_label`.
 - **Policies/middleware:** `admin` alias → `EnsureAdmin`; `EnsureAccountActive` on all authenticated routes; `OrderPolicy::view/cancel`, `ReviewPolicy::update/delete`.
-- **Scheduler (`routes/console.php`):** `PruneStaleCarts` daily, `CleanupOrphanUploads` daily, `queue:prune-failed` weekly, `cache:prune-stale-tags` n/a.
+- **Scheduler (`routes/console.php`):** `PruneStaleCarts` daily, `CleanupOrphanUploads` daily, delete `email_otps` older than 24 h daily, `queue:prune-failed` weekly, `cache:prune-stale-tags` n/a.
 - **Mail:** all `ShouldQueue`, Vietnamese Blade markdown templates with store branding; `OrderPlaced` includes lines, totals, address and (for transfer) bank details/QR link.
 - **Code style:** Pint (Laravel preset), strict types not required, early returns, small methods, no business logic in Eloquent observers, no facades-in-views, no `DB::raw` with user input.
 - **Naming:** controllers `ProductController` (singular, per namespace), services `{Domain}Service`, requests `StoreProductRequest/UpdateProductRequest`, resources `ProductResource/ProductListResource` (use a slim list resource for grids).
@@ -708,10 +734,12 @@ TanStack Query defaults (`lib/query-client.js`): `staleTime` 60 s (catalog) / 5 
 
 React Hook Form + Zod resolver. Schemas live in each feature's `schemas.js`; error messages in Vietnamese. Shared `FormField` wrapper (label, description, error, `aria-*`). Disable submit while pending, show inline spinner, toast on success/error, scroll/focus first error. Admin forms: dialog for simple entities (category, brand, post category, menu item, banner, promotion), dedicated pages for products, posts, pages.
 
+**OTP screens** (`/verify-email`, `/reset-password`): 6-slot `InputOTP` with `inputMode="numeric"`, `autoComplete="one-time-code"` and paste support; "Gửi lại mã" button with a 60 s countdown. Pass the email in `sessionStorage`, not in the URL; show an email field if it is missing. Register and `EMAIL_NOT_VERIFIED` lead to `/verify-email`; forgot-password leads to `/reset-password`.
+
 ### 11.6 Route map
 
 **Storefront** `(store)`: `/` · `/products` · `/categories/[slug]` · `/products/[slug]` · `/search?q=` · `/cart` · `/checkout` · `/checkout/success` · `/order-lookup` · `/posts` · `/posts/[slug]` · `/pages/[slug]` · `/contact`
-**Auth** `(auth)`: `/login` · `/register` · `/forgot-password` · `/reset-password` · `/auth/callback`
+**Auth** `(auth)`: `/login` · `/register` · `/verify-email` · `/forgot-password` · `/reset-password` · `/auth/callback`
 **Account** `(account)` (guarded): `/account/profile` · `/account/orders` · `/account/orders/[code]` · `/account/wishlist` · `/account/reviews`
 **Admin** `(admin)/admin`: `/admin/login` · `/admin` (dashboard) · `/admin/categories` · `/admin/brands` · `/admin/products` (+ `/new`, `/[id]/edit`) · `/admin/post-categories` · `/admin/posts` (+ `/new`, `/[id]/edit`) · `/admin/pages` · `/admin/menu-items` · `/admin/banners` · `/admin/orders` · `/admin/orders/[id]` · `/admin/members` · `/admin/members/[id]` · `/admin/reviews` · `/admin/promotions` · `/admin/contacts` · `/admin/stock` (inventory) · `/admin/stock/documents` · `/admin/stock/imports/new` · `/admin/stock/exports/new` · `/admin/stock/movements` · `/admin/settings`
 
@@ -771,7 +799,7 @@ Guarding: `src/proxy.js` redirects requests to `/account/*` and `/admin/*` (exce
 **Security**
 - Cookie-based Sanctum SPA auth only; never store tokens in JS-accessible storage. Cookies `HttpOnly`, `SameSite=Lax`, `Secure` in production. Regenerate the session on login.
 - Authorise everything server-side (policies, `admin` middleware). Never rely on hidden UI.
-- Mass-assignment safe models, validated inputs, purified HTML, re-encoded uploads, rate limits (§9.1), generic login errors, no user enumeration on forgot-password (always same response).
+- Mass-assignment safe models, validated inputs, purified HTML, re-encoded uploads, rate limits (§9.1), generic login errors, no user enumeration on forgot-password or OTP resend (always same response), OTPs hashed, expiring and attempt-limited (§7.15).
 - `next.config.mjs` `headers()`: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` minimal. Render user HTML only from backend-purified fields.
 - Logs must not contain passwords, tokens, full card/bank data. No secrets in `NEXT_PUBLIC_*`.
 
@@ -812,6 +840,7 @@ Guarding: `src/proxy.js` redirects requests to `/account/*` and `/admin/*` (exce
 ## 17. Testing & quality gates
 
 **Pest feature tests (required for):**
+- OTP: register gives no session; correct code verifies, logs in and merges the cart; wrong, expired, reused and replaced codes rejected; attempt limit and resend limits; unverified login blocked; reset by OTP removes sessions; unknown email gets the same response; Google linking to an unverified account clears its password.
 - Auth: register/login/logout, locked account blocked + sessions removed, admin endpoints forbidden for customers (403) and guests (401), admin login rejects customers.
 - Cart: guest cart via cookie, add/update/remove, stock cap, merge on login, issues for inactive/out-of-stock products.
 - Checkout: success path (totals, snapshots, stock decrement, movements, history, cart cleared), insufficient stock (nothing written), each promotion rule, shipping threshold, guest vs member, tampered prices ignored.
@@ -829,7 +858,7 @@ cd backend  && composer lint && composer test
 cd frontend && npm run lint && npm run build
 ```
 
-Manual QA checklist: golden path (browse → filter → add to cart → checkout COD → admin confirms → ships → completes → customer reviews → admin approves), bank-transfer path with QR, guest lookup, coupon edge cases, Google login, forgot-password email in Mailpit, mobile (375 px) & dark mode on key pages, 404 pages, keyboard navigation on header/menu/dialogs.
+Manual QA checklist: golden path (browse → filter → add to cart → checkout COD → admin confirms → ships → completes → customer reviews → admin approves), bank-transfer path with QR, guest lookup, coupon edge cases, Google login, register and forgot-password OTP emails in Mailpit, mobile (375 px) & dark mode on key pages, 404 pages, keyboard navigation on header/menu/dialogs.
 
 ---
 
@@ -849,7 +878,8 @@ Manual QA checklist: golden path (browse → filter → add to cart → checkout
 | FUNC-ORDER-05 | Cancel (pending) | `POST /me/orders/{code}/cancel` | Order detail button |
 | FUNC-ORDER-06 (ext) | Guest order lookup | `POST /orders/lookup` | `/order-lookup` |
 | FUNC-MEM-01..03 | Register / login / logout | `/auth/register`, `/auth/login`, `/auth/logout` | `/register`, `/login`, header menu |
-| FUNC-MEM-04 | Forgot/reset password | `/auth/forgot-password`, `/auth/reset-password` | `/forgot-password`, `/reset-password` |
+| FUNC-MEM-04 | Forgot/reset password | `/auth/forgot-password`, `/auth/reset-password` | `/forgot-password`, `/reset-password` (OTP) |
+| FUNC-MEM-06 (ext) | Email verification by OTP | `/auth/email/verify`, `/auth/email/resend` | `/verify-email` |
 | FUNC-MEM-05 | Update profile/password | `PUT /me`, `PUT /me/password` | `/account/profile` |
 | FUNC-AUTH-GOOGLE-01 (ext) | Google login | `/auth/google/*` | Login/Register button, `/auth/callback` |
 | FUNC-WISH-01..03 (ext) | Wishlist add/remove/list | `/me/wishlist*` | Heart button, `/account/wishlist` |
@@ -879,7 +909,7 @@ Manual QA checklist: golden path (browse → filter → add to cart → checkout
 ## 19. Implementation roadmap (follow in order; each phase ends green on §17 gates)
 
 1. **Scaffold & foundations** — repo, tooling, env, Laravel + Next.js install, shadcn theme (tokens, font, dark mode), Axios/Query providers, `ApiResponse`, exception rendering, `BusinessException`, lang `vi`, `Filterable`/`HasSlug`, Pest setup, CI-like scripts, `proxy.js`, Next rewrites verified with a `/api/v1/ping`.
-2. **Auth & accounts** — migrations/models for users, Sanctum SPA flow, register/login/logout/me, forgot/reset (Mailpit), admin login, locked-account handling, Google OAuth, frontend auth pages + guards. Tests.
+2. **Auth & accounts** — migrations/models for users, Sanctum SPA flow, register/login/logout/me, `OtpService`, email verification and forgot/reset by OTP (Mailpit), admin login, locked-account handling, Google OAuth, frontend auth pages + guards. Tests.
 3. **Settings, uploads, catalog (admin + public)** — settings, `UploadService`, categories, brands, products (images, specs), visibility scope; admin CRUD UIs (generic `DataTable` + CRUD hooks first); public catalog endpoints. Tests.
 4. **Storefront catalog UI** — header/mega-menu/search autocomplete, home, listing + filters, product detail (SSR + client refresh), SEO metadata, recently viewed.
 5. **Cart → checkout → orders** — cart service + merge, promotions, `StockService`, `CheckoutService`, order state machine, emails, address selects, VietQR, success page, guest lookup, member orders/cancel. Admin orders + promotions UIs. Exhaustive tests.
