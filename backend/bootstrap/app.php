@@ -3,13 +3,16 @@
 use App\Exceptions\BusinessException;
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsureAdmin;
+use App\Http\Middleware\EnsureStatefulRequest;
 use App\Support\ApiResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -24,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'admin' => EnsureAdmin::class,
             'active' => EnsureAccountActive::class,
+            'stateful' => EnsureStatefulRequest::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -43,5 +47,14 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $exceptions->render(fn (NotFoundHttpException $e, Request $request) => $request->is('api/*')
             ? ApiResponse::error('NOT_FOUND', 'Không tìm thấy dữ liệu.', 404)
+            : null);
+
+        $exceptions->render(fn (ThrottleRequestsException $e, Request $request) => $request->is('api/*')
+            ? ApiResponse::error('TOO_MANY_REQUESTS', 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.', 429)
+                ->withHeaders($e->getHeaders())
+            : null);
+
+        $exceptions->render(fn (HttpException $e, Request $request) => $request->is('api/*') && $e->getStatusCode() === 419
+            ? ApiResponse::error('CSRF_MISMATCH', 'Phiên làm việc đã hết hạn. Vui lòng thử lại.', 419)
             : null);
     })->create();

@@ -18,5 +18,7 @@ Route::prefix('v1')->group(function (): void {
     Route::get('/products/id/{id}', [ProductController::class, 'showById'])->whereNumber('id');
     Route::get('/products/{slug}', [ProductController::class, 'showBySlug']);
 
+    require __DIR__.'/api/v1/public.php';
+    require __DIR__.'/api/v1/member.php';
     require __DIR__.'/api/v1/admin.php';
 });
