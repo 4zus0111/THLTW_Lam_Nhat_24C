@@ -1,5 +1,5 @@
 <x-mail::message>
-# Xác minh email
+# {{ $purpose === \App\Enums\OtpPurpose::ChangePassword ? 'Xác nhận đổi mật khẩu' : 'Xác minh email' }}
 
 Mã xác minh của bạn là:
 

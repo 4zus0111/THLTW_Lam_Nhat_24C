@@ -15,8 +15,10 @@ class OtpService
     /**
      * Issue a new code if the per-email limits allow it. Silently does nothing otherwise,
      * so callers cannot reveal whether an account exists.
+     *
+     * @return bool Whether a new code was issued.
      */
-    public function send(string $email, OtpPurpose $purpose, bool $deliver = true): void
+    public function send(string $email, OtpPurpose $purpose, bool $deliver = true): bool
     {
         $code = DB::transaction(function () use ($email, $purpose): ?string {
             $keys = ['email' => $email, 'purpose' => $purpose];
@@ -52,8 +54,10 @@ class OtpService
         });
 
         if ($code !== null && $deliver) {
-            Mail::to($email)->queue(new OtpMail($code, config('otp.ttl_minutes')));
+            Mail::to($email)->queue(new OtpMail($code, config('otp.ttl_minutes'), $purpose));
         }
+
+        return $code !== null;
     }
 
     /**
