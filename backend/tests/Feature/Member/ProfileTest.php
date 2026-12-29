@@ -1,0 +1,163 @@
+<?php
+
+namespace Tests\Feature\Member;
+
+use App\Enums\OtpPurpose;
+use App\Mail\OtpMail;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Tests\TestCase;
+
+class ProfileTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Mail::fake();
+        $this->withHeader('Origin', 'http://localhost:3000');
+    }
+
+    public function test_guest_cannot_use_member_endpoints(): void
+    {
+        $this->getJson('/api/v1/me')->assertUnauthorized();
+        $this->putJson('/api/v1/me', ['name' => 'A'])->assertUnauthorized();
+        $this->postJson('/api/v1/me/password/otp')->assertUnauthorized();
+        $this->putJson('/api/v1/me/password')->assertUnauthorized();
+    }
+
+    public function test_locked_member_is_rejected(): void
+    {
+        $this->actingAs(User::factory()->locked()->create())
+            ->getJson('/api/v1/me')
+            ->assertForbidden()
+            ->assertJsonPath('code', 'ACCOUNT_LOCKED');
+    }
+
+    public function test_member_views_and_updates_profile_without_changing_protected_fields(): void
+    {
+        $user = User::factory()->create(['email' => 'a@example.com'])->refresh();
+
+        $this->actingAs($user)->getJson('/api/v1/me')
+            ->assertOk()
+            ->assertJsonPath('data.email', 'a@example.com')
+            ->assertJsonMissingPath('data.password');
+
+        $this->putJson('/api/v1/me', [
+            'name' => 'Tên Mới',
+            'phone' => '+84 912 345 678',
+            'address_line' => '12 Lê Lợi',
+            'province_code' => '79',
+            'province_name' => 'TP. Hồ Chí Minh',
+            'ward_code' => '26740',
+            'ward_name' => 'Phường Sài Gòn',
+            'email' => 'other@example.com',
+            'role' => 'admin',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Tên Mới')
+            ->assertJsonPath('data.phone', '0912345678')
+            ->assertJsonPath('data.ward_name', 'Phường Sài Gòn')
+            ->assertJsonPath('data.email', 'a@example.com')
+            ->assertJsonPath('data.role', 'customer');
+    }
+
+    public function test_profile_rejects_bad_or_taken_phone_and_partial_area(): void
+    {
+        User::factory()->create()->forceFill(['phone' => '0912345678'])->save();
+
+        $this->actingAs(User::factory()->create());
+
+        $this->putJson('/api/v1/me', ['name' => 'A', 'phone' => '123'])->assertJsonValidationErrorFor('phone');
+        $this->putJson('/api/v1/me', ['name' => 'A', 'phone' => '0912345678'])->assertJsonValidationErrorFor('phone');
+        $this->putJson('/api/v1/me', ['name' => 'A', 'province_code' => null])->assertJsonValidationErrorFor('ward_code');
+    }
+
+    public function test_member_changes_password_with_emailed_otp_and_other_sessions_end(): void
+    {
+        $user = User::factory()->create();
+        $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk();
+        DB::table('sessions')->insert(['id' => 'other-device', 'user_id' => $user->id, 'payload' => '', 'last_activity' => time()]);
+
+        $code = $this->requestCode($user);
+
+        $this->putJson('/api/v1/me/password', $this->payload($code))->assertOk();
+
+        $this->assertTrue(Hash::check('matkhaumoi1', $user->refresh()->password));
+        $this->assertDatabaseMissing('sessions', ['id' => 'other-device']);
+
+        // Re-resolve the guard from the session: this device stays signed in.
+        Auth::forgetGuards();
+        $this->getJson('/api/v1/me')->assertOk();
+
+        // A code works once.
+        $this->putJson('/api/v1/me/password', [
+            ...$this->payload($code),
+            'password' => 'matkhaukhac2',
+            'password_confirmation' => 'matkhaukhac2',
+        ])->assertJsonPath('code', 'OTP_INVALID');
+    }
+
+    public function test_invalid_password_payload_does_not_consume_the_code(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+        $code = $this->requestCode($user);
+
+        $this->putJson('/api/v1/me/password', [
+            ...$this->payload($code),
+            'password_confirmation' => 'khongkhop1',
+        ])->assertJsonValidationErrorFor('password');
+
+        $this->putJson('/api/v1/me/password', $this->payload($code))->assertOk();
+    }
+
+    public function test_wrong_code_keeps_the_old_password(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+        $code = $this->requestCode($user);
+
+        $this->putJson('/api/v1/me/password', $this->payload($code === '000000' ? '111111' : '000000'))
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'OTP_INVALID');
+
+        $this->assertTrue(Hash::check('password', $user->refresh()->password));
+        $this->assertDatabaseHas('email_otps', ['purpose' => OtpPurpose::ChangePassword->value, 'attempts' => 1]);
+    }
+
+    public function test_code_cannot_be_requested_again_within_a_minute(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->postJson('/api/v1/me/password/otp')->assertOk();
+        $this->postJson('/api/v1/me/password/otp')->assertTooManyRequests();
+
+        Mail::assertQueuedCount(1);
+    }
+
+    private function requestCode(User $user): string
+    {
+        $this->postJson('/api/v1/me/password/otp')->assertOk();
+
+        return Mail::queued(OtpMail::class, fn (OtpMail $mail): bool => $mail->hasTo($user->email))->last()->code;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function payload(string $code): array
+    {
+        return [
+            'password' => 'matkhaumoi1',
+            'password_confirmation' => 'matkhaumoi1',
+            'otp' => $code,
+        ];
+    }
+}

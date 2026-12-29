@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')
     ->name('admin.')
-    // ->middleware(['auth:sanctum', 'active', 'admin'])
+    ->middleware(['auth:sanctum', 'active', 'admin'])
     ->group(function (): void {
         // Soft delete: trash, restore, permanent delete
         Route::get('/brands/trashed', [BrandController::class, 'trashed'])
