@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\Admin\BrandController;
 use App\Http\Controllers\Api\V1\Admin\CategoryController;
 use App\Http\Controllers\Api\V1\Admin\ProductController;
+use App\Http\Controllers\Api\V1\Admin\PromotionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('admin')
@@ -52,4 +53,9 @@ Route::prefix('admin')
         Route::patch('/products/{product}/status', [ProductController::class, 'toggleStatus'])
             ->whereNumber('product')
             ->name('products.status');
+
+        Route::apiResource('promotions', PromotionController::class)->whereNumber('promotion');
+        Route::patch('/promotions/{promotion}/status', [PromotionController::class, 'toggleStatus'])
+            ->whereNumber('promotion')
+            ->name('promotions.status');
     });
