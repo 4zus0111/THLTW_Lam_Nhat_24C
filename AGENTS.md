@@ -57,9 +57,9 @@ Keep all UI strings in `frontend/src/messages/vi.js` and Laravel `lang/vi/*` so 
 | Deletion | Check constraints, block if in use, require confirmation. `SoftDeletes` on users, products, categories, brands, posts. `is_active` flag hides records (public → 404). |
 | Inventory | `stock_movements` ledger for every stock change. Stock documents (import/export) with lines. Supplier is a plain text field. |
 | Contact reply | Admin writes a reply → queued email to the customer → status `resolved`. |
-| Auth | Laravel Sanctum **SPA cookie auth** (HttpOnly session cookie + CSRF). Next.js proxies `/api/*` and `/sanctum/*` to Laravel → single origin. |
+| Auth | **Access token + refresh token**, no login session and no CSRF cookie. Access token: Sanctum personal access token, 15 min, sent as `Authorization: Bearer`. Refresh token: 30 days, rotated on every use, HttpOnly cookie (§9.2). Next.js proxies `/api/*` to Laravel → single origin. |
 | Roles | `admin`, `customer` in `users.role`. Middleware + Policies. |
-| Email OTP | Email verification and password reset use a **6-digit OTP** sent by email, **never a link** (§7.15). Members must verify before they get a session. Guest checkout needs no verification. |
+| Email OTP | Email verification and password reset use a **6-digit OTP** sent by email, **never a link** (§7.15). Members must verify before they get any token. Guest checkout needs no verification. |
 | Admin area | Same Next.js app, route group `/admin`, client-rendered, own layout, guarded. |
 | Rendering | Public pages SSR/ISR for SEO; interactive parts use TanStack Query; admin is fully client-side. |
 | Backend architecture | Thin controllers → FormRequest → **Service/Action** → Model → API Resource. **No Repository layer.** |
@@ -85,7 +85,7 @@ Not in scope (do not build): variants/SKUs, multiple warehouses, supplier CRUD, 
 | Runtime | PHP **8.3+** (Laravel 13 requires 8.3), Composer 2 |
 | Framework | **Laravel 13** (latest 13.x) |
 | Database | **MySQL 8** (`utf8mb4`, `utf8mb4_unicode_ci` → accent-insensitive `LIKE` search for Vietnamese) |
-| Auth | `laravel/sanctum` (SPA mode), `laravel/socialite` (Google) |
+| Auth | `laravel/sanctum` (Bearer tokens only, not SPA mode), `laravel/socialite` (Google) |
 | Images | `intervention/image-laravel` (GD driver, WebP) |
 | HTML sanitising | `mews/purifier` (if it does not install on Laravel 13, use `stevebauman/purify` instead — one of them, not both) |
 | API docs | `dedoc/scramble` (dev/local only) |
@@ -140,7 +140,7 @@ techstore/
 │   │   ├── Exceptions/            # BusinessException (+ named subclasses)
 │   │   ├── Http/
 │   │   │   ├── Controllers/Api/V1/
-│   │   │   │   ├── Auth/          # Register, Login, Logout, EmailVerification, Password, GoogleAuth, AdminAuth
+│   │   │   │   ├── Auth/          # Register, Login, Logout, Refresh, EmailVerification, Password, GoogleAuth, AdminAuth
 │   │   │   │   ├── Storefront/    # Home, Category, Brand, Product, Review(list), Post, Page, Menu, Setting, Contact, Cart, Promotion, Order(checkout/lookup), Search, Sitemap
 │   │   │   │   ├── Member/        # Profile, Password, Order, Wishlist, Review
 │   │   │   │   └── Admin/         # Dashboard, Setting, Category, Brand, Product, PostCategory, Post, Page, MenuItem, Banner, Promotion, Order, Member, Review, Contact, StockDocument, StockMovement, Inventory, Upload, Export
@@ -153,8 +153,9 @@ techstore/
 │   │   ├── Services/              # CartService, CheckoutService, OrderService, StockService,
 │   │   │                          # PromotionService, ReviewService, WishlistService, UploadService,
 │   │   │                          # SettingService, DashboardService, PaymentInstructionService,
-│   │   │                          # MemberService, ContactService, OtpService
-│   │   ├── Support/               # ApiResponse, Phone, OrderCodeGenerator, CsvExporter
+│   │   │                          # MemberService, ContactService, OtpService, TokenService
+│   │   ├── Support/               # ApiResponse, Phone, OrderCodeGenerator, CsvExporter,
+│   │   │                          # TokenPair, RefreshCookie, AuthResponse
 │   │   └── Traits/                # HasSlug, Filterable
 │   ├── bootstrap/app.php          # middleware aliases, exception rendering for /api/*
 │   ├── config/
@@ -163,7 +164,7 @@ techstore/
 │   ├── routes/
 │   │   ├── api.php                # prefix v1, requires files below
 │   │   ├── api/v1/{public,member,admin}.php
-│   │   └── web.php                # Google OAuth routes ONLY (need session middleware)
+│   │   └── web.php                # no auth routes (the API is stateless)
 │   └── tests/{Feature,Unit}/
 └── frontend/                      # Next.js 16
     ├── components.json            # shadcn (tsx: false)
@@ -185,7 +186,7 @@ techstore/
         │                          # ProvinceWardSelect, QuantityInput, SearchInput, Money, FormField, Seo/JsonLd
         ├── features/              # feature-first modules (see §11.1)
         ├── hooks/                 # useDebounce, useQueryParams, useConfirm, useMediaQuery
-        ├── lib/                   # axios.js, api-error.js, query-client.js, server-fetch.js, format.js, utils.js, seo.js, csv.js
+        ├── lib/                   # axios.js, auth-token.js, api-error.js, query-client.js, server-fetch.js, format.js, utils.js, seo.js, csv.js
         ├── config/                # site.js, routes.js, query-keys.js, constants.js
         ├── stores/                # zustand stores
         └── messages/vi.js
@@ -305,11 +306,10 @@ DB_DATABASE=techstore
 DB_USERNAME=techstore
 DB_PASSWORD=secret
 
-SESSION_DRIVER=database
-SESSION_LIFETIME=120
-SESSION_COOKIE=techstore_session
-SESSION_DOMAIN=null
-SANCTUM_STATEFUL_DOMAINS=localhost:3000
+SESSION_DRIVER=array                 # login does not use sessions
+ACCESS_TOKEN_TTL_MINUTES=15
+REFRESH_TOKEN_TTL_DAYS=30
+REFRESH_COOKIE_SECURE=false          # true on HTTPS
 QUEUE_CONNECTION=database
 CACHE_STORE=database
 FILESYSTEM_DISK=public
@@ -325,7 +325,7 @@ GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:3000/api/v1/auth/google/callback
 ```
 
-Production notes: `SESSION_SECURE_COOKIE=true`, real domain in `SANCTUM_STATEFUL_DOMAINS`, `SESSION_DOMAIN=.example.com` if API and web are on sibling subdomains (prefer keeping the same-origin proxy), `MAIL_MAILER` → Brevo/Resend SMTP.
+Production notes: HTTPS only, `REFRESH_COOKIE_SECURE=true`, keep the same-origin proxy (the refresh cookie is host-only and `SameSite=Lax`), run the scheduler so expired tokens are pruned, `MAIL_MAILER` → Brevo/Resend SMTP.
 
 ### 6.2 `frontend/.env.local`
 
@@ -348,7 +348,6 @@ export default {
   async rewrites() {
     return [
       { source: '/api/v1/:path*', destination: `${API}/api/v1/:path*` },
-      { source: '/sanctum/:path*', destination: `${API}/sanctum/:path*` },
     ];
   },
   images: {
@@ -476,9 +475,9 @@ Blocked deletes return **409** with code `RESOURCE_IN_USE` and a Vietnamese reas
 
 ### 7.12 Member accounts
 
-- Locked members (`status = locked`) cannot log in; locking deletes their rows in `sessions`. `EnsureAccountActive` middleware also logs out a locked user on the next request.
+- Locked members (`status = locked`) cannot log in; locking calls `TokenService::revokeAll()` (all access and refresh tokens). `EnsureAccountActive` middleware and `/auth/refresh` do the same for a locked user on the next request.
 - Google login: match `google_id` → else match the email (only if Google reports it verified) and **link** → else create a `customer` with `password = null`. Google accounts get `email_verified_at = now()`. When linking to an **unverified** account, also set `password = null` and delete its OTPs (someone else may have registered that email). A Google-only user can set a password via "forgot password".
-- Changing/resetting a password deletes the user's other sessions.
+- Changing a password revokes every token of the user and returns a new pair to the current device. Resetting a password revokes every token.
 
 ### 7.13 Contact form
 
@@ -502,14 +501,14 @@ Purposes (`OtpPurpose`): `verify_email`, `reset_password`. Constants live in `co
 **Email verification**
 
 1. Register creates the user with `email_verified_at = null`, sends an OTP and does **not** log in.
-2. `POST /auth/email/verify` (`email`, `otp`) sets `email_verified_at`, logs in, regenerates the session and merges the guest cart.
-3. Login with correct credentials on an unverified account → `EMAIL_NOT_VERIFIED` (403), no session; send a code if the limits allow. The frontend goes to `/verify-email`.
+2. `POST /auth/email/verify` (`email`, `otp`) sets `email_verified_at`, logs in (returns the token pair, §9.2) and merges the guest cart.
+3. Login with correct credentials on an unverified account → `EMAIL_NOT_VERIFIED` (403), no token; send a code if the limits allow. The frontend goes to `/verify-email`.
 4. Seeders and `app:create-admin` set `email_verified_at`. A migration adding the column to existing data backfills existing users.
 
 **Password reset**
 
 1. `POST /auth/forgot-password` (`email`) always returns the same response. Store an OTP row and apply the same limits for any email; send mail only if the account exists.
-2. `POST /auth/reset-password` (`email`, `otp`, `password`, `password_confirmation`) sets the password, sets `email_verified_at` if null (ownership is proven) and deletes the user's sessions. It does not log in.
+2. `POST /auth/reset-password` (`email`, `otp`, `password`, `password_confirmation`) sets the password, sets `email_verified_at` if null (ownership is proven) and revokes all of the user's tokens. It does not log in.
 
 ---
 
@@ -544,7 +543,9 @@ Conventions: `snake_case` plural tables, `id` bigint unsigned PK, `created_at/up
 | `contacts` | name, email, phone?, subject, message, status, reply_content?, replied_by?, replied_at? |
 | `settings` | key (unique), value (text/JSON) |
 | `email_otps` | email, purpose (`verify_email\|reset_password`), code_hash, expires_at, attempts, last_sent_at, send_count, send_window_started_at, consumed_at?; unique (email, purpose) |
-| framework | `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` (remove `password_reset_tokens`) |
+| `personal_access_tokens` | Sanctum access tokens: tokenable, name (= login `family_id`), token (hash), abilities, expires_at |
+| `refresh_tokens` | user_id FK cascade, family_id (uuid, one per login/device), token_hash (SHA-256, unique), expires_at, used_at? |
+| framework | `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs`, `sessions` (Laravel default, not used for login) (remove `password_reset_tokens`) |
 
 Model rules: `$fillable` explicit (no `$guarded = []`), enum/array/datetime `casts()`, relations typed, `Model::preventLazyLoading(! app()->isProduction())`, `Model::shouldBeStrict()` in non-production. Slugs generated by `HasSlug` from `name`/`title` using `Str::slug` (handles Vietnamese `đ`) with numeric suffix on collision; slug uniqueness includes soft-deleted rows.
 
@@ -578,24 +579,44 @@ Model rules: `$fillable` explicit (no `$guarded = []`), enum/array/datetime `cas
 | 403 | `FORBIDDEN`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED` |
 | 404 | `NOT_FOUND` |
 | 409 | `STOCK_INSUFFICIENT`, `RESOURCE_IN_USE`, `ORDER_NOT_CANCELLABLE`, `ORDER_INVALID_TRANSITION`, `REVIEW_NOT_ELIGIBLE`, `REVIEW_ALREADY_EXISTS` |
-| 419 | `CSRF_MISMATCH` |
 | 422 | `VALIDATION_ERROR`, `PROMO_NOT_FOUND`, `PROMO_EXPIRED`, `PROMO_MIN_ORDER`, `PROMO_USAGE_LIMIT`, `CART_EMPTY`, `CART_HAS_ISSUES`, `OTP_INVALID`, `OTP_EXPIRED` |
 | 429 | `TOO_MANY_REQUESTS`, `OTP_TOO_MANY_ATTEMPTS` |
 | 500 | `SERVER_ERROR` (no stack trace unless `APP_DEBUG`) |
 
 - Deletes return **200** with a `message` (not 204) so the UI can show it as a toast.
 - Use `JsonResource` classes for every response; never return Eloquent models or raw arrays. Eager-load relations; use `whenLoaded`/`whenCounted`.
-- Rate limits (`RateLimiter::for`): login 5/min per email+IP, register 5/min, forgot-password 3/min, OTP verify/reset 10/min per IP, OTP resend 3/min (plus the per-email limits in §7.15), contact 5/hour, order lookup 10/min, checkout 10/min, general API 120/min.
+- Rate limits (`RateLimiter::for`): login 5/min per email+IP, token refresh 30/min per IP, register 5/min, forgot-password 3/min, OTP verify/reset 10/min per IP, OTP resend 3/min (plus the per-email limits in §7.15), contact 5/hour, order lookup 10/min, checkout 10/min, general API 120/min.
 - Scramble generates OpenAPI at `/docs/api` (local only). Keep FormRequests and Resources type-annotated so docs stay accurate.
 
-### 9.2 Auth/session flow (SPA)
+### 9.2 Auth flow (access token + refresh token)
 
-1. Frontend calls `GET /sanctum/csrf-cookie` once before the first state-changing request (Axios helper `ensureCsrf()`).
-2. `POST /api/v1/auth/login` → Laravel session cookie + `XSRF-TOKEN` cookie. Axios: `withCredentials: true`, `xsrfCookieName: 'XSRF-TOKEN'`, `xsrfHeaderName: 'X-XSRF-TOKEN'`.
-3. `GET /api/v1/me` returns the current user (`['auth','me']` query). 401 → logged out.
-4. Axios interceptor: on **419** refresh CSRF cookie and retry once; on **401** clear the `me` query and redirect to login when on a guarded route.
-5. Admin login `POST /api/v1/admin/auth/login` rejects non-admin accounts with the same generic "invalid credentials" error. It shares the session cookie with the storefront (logging into admin in the same browser replaces the customer session — acceptable).
-6. **Google OAuth routes live in `routes/web.php`** (they are top-level browser navigations with no `Origin` header, so they need the `web` session middleware): `GET /api/v1/auth/google/redirect?redirect=/path` stores a sanitised relative redirect (must start with a single `/`) in the session; `GET /api/v1/auth/google/callback` signs the user in, merges the guest cart, then redirects to `FRONTEND_URL/auth/callback?redirect=…` (or `/login?error=account_locked|google_failed`). The Google console redirect URI must be the **Next.js origin** URL so the cookie is set on the right host.
+No login session, no `/sanctum/csrf-cookie`, no `statefulApi()`. `config/sanctum.php` sets `guard => []` and `stateful => []`, so `auth:sanctum` accepts **only** Bearer tokens. Lifetimes and cookie settings live in `config/auth_tokens.php`.
+
+| Token | Format & lifetime | Where the client keeps it |
+| --- | --- | --- |
+| Access | Sanctum personal access token, 15 min | JavaScript memory only (never `localStorage`, `sessionStorage` or a readable cookie); sent as `Authorization: Bearer <token>` |
+| Refresh | 64 random characters, 30 days, stored as SHA-256 hash | Cookie `techstore_refresh`: HttpOnly, `SameSite=Lax`, `Path=/api/v1/auth`, `Secure` in production. Never in a JSON body or URL |
+
+**Backend (`TokenService`)**
+
+1. `POST /auth/login` and `POST /auth/email/verify` return `data: { user, access_token, token_type: "Bearer", expires_in }` and set the refresh cookie. A refresh cookie already sent with the request is revoked first.
+2. `POST /auth/refresh` (refresh cookie only, no Bearer needed) returns the same shape with a **new** pair. Each refresh token works once. A used token presented again means it was copied → revoke its whole family. Missing, unknown, expired, reused or deleted user → 401 `UNAUTHENTICATED`; locked user → 403 `ACCOUNT_LOCKED` and all tokens revoked.
+3. `POST /auth/logout` (Bearer) revokes the access and refresh tokens of this device and clears the cookie. Other devices stay signed in.
+4. Password change revokes everything and returns a new pair; password reset and account lock revoke everything.
+5. Endpoints open to both guests and members (cart, checkout) resolve the member with `auth('sanctum')`. If a Bearer token is sent but is invalid or expired, answer **401**; never treat the request silently as a guest.
+
+**Frontend (`lib/auth-token.js` holds the access token, `lib/axios.js` uses it)**
+
+1. A request interceptor adds `Authorization` when a token exists.
+2. On app load (the token is lost on reload) call `POST /auth/refresh` once, and wait for it before `me`, cart or guard decisions. 401 → guest.
+3. On a 401 from any endpoint except `/auth/login`, `/auth/refresh`, `/auth/register`, `/auth/email/*`, `/auth/forgot-password` and `/auth/reset-password`: refresh, then retry the request **once**. If the refresh fails, clear the token and the `me` query, and redirect to login on a guarded route.
+4. Only one refresh may run at a time, **including across tabs** (the tabs share the cookie, and two parallel refreshes look like token reuse): share one in-flight promise and wrap the call in `navigator.locks.request('auth-refresh', …)`.
+5. After logout, clear the token and queries and tell other tabs (`BroadcastChannel`).
+
+**Admin and Google**
+
+- Admin login `POST /api/v1/admin/auth/login` rejects non-admin accounts with the same generic "invalid credentials" error and issues the same kind of pair. It shares the refresh cookie name with the storefront (logging into admin in the same browser replaces the customer login — acceptable).
+- Google OAuth routes live in `routes/api/v1/public.php` and use Socialite `stateless()`. `GET /api/v1/auth/google/redirect?redirect=/path` creates a random `state`, stores it with the sanitised relative redirect (must start with a single `/`) in a 10-minute encrypted HttpOnly cookie, and sends `state` to Google. `GET /api/v1/auth/google/callback` compares `state` with the cookie (`hash_equals`), signs the user in, merges the guest cart, sets the refresh cookie and redirects to `FRONTEND_URL/auth/callback?redirect=…` (or `/login?error=account_locked|google_failed`). The callback page calls `/auth/refresh` to get the access token; **no token is ever put in the URL**. The Google console redirect URI must be the **Next.js origin** URL so the cookie is set on the right host.
 
 ### 9.3 Endpoints
 
@@ -625,10 +646,11 @@ Model rules: `$fillable` explicit (no `$guarded = []`), enum/array/datetime `cas
 
 | Method & path | Purpose |
 | --- | --- |
-| `POST /auth/register` · `POST /auth/login` · `POST /auth/logout` | Account session |
+| `POST /auth/register` · `POST /auth/login` · `POST /auth/logout` | Register · log in (token pair) · revoke this device's tokens |
+| `POST /auth/refresh` | Rotate the refresh cookie and get a new access token |
 | `POST /auth/email/verify` · `POST /auth/email/resend` | Verify email with OTP · send a new code (same response for any email) |
 | `POST /auth/forgot-password` · `POST /auth/reset-password` | Reset flow with OTP (§7.15) |
-| `GET /auth/google/redirect` · `GET /auth/google/callback` | Google OAuth (web routes) |
+| `GET /auth/google/redirect` · `GET /auth/google/callback` | Google OAuth (stateless) |
 | `GET /me` | Current user |
 
 **Member** (`auth:sanctum`, active account)
@@ -678,7 +700,7 @@ Checkout payload: `customer_name, customer_email, customer_phone, province_code,
 - **HTML content:** purify `description`, `content` fields with the configured purifier profile before saving (allow `p, h2–h4, ul, ol, li, strong, em, a[href|target|rel], img[src|alt], blockquote, table, code`).
 - **Enums:** backed string enums with `label()` (Vietnamese); resources output both `status` and `status_label`.
 - **Policies/middleware:** `admin` alias → `EnsureAdmin`; `EnsureAccountActive` on all authenticated routes; `OrderPolicy::view/cancel`, `ReviewPolicy::update/delete`.
-- **Scheduler (`routes/console.php`):** `PruneStaleCarts` daily, `CleanupOrphanUploads` daily, delete `email_otps` older than 24 h daily, `queue:prune-failed` weekly, `cache:prune-stale-tags` n/a.
+- **Scheduler (`routes/console.php`):** `PruneStaleCarts` daily, `CleanupOrphanUploads` daily, delete `email_otps` older than 24 h daily, prune expired access and refresh tokens daily (`sanctum:prune-expired`, `model:prune`), `queue:prune-failed` weekly, `cache:prune-stale-tags` n/a.
 - **Mail:** all `ShouldQueue`, Vietnamese Blade markdown templates with store branding; `OrderPlaced` includes lines, totals, address and (for transfer) bank details/QR link.
 - **Code style:** Pint (Laravel preset), strict types not required, early returns, small methods, no business logic in Eloquent observers, no facades-in-views, no `DB::raw` with user input.
 - **Naming:** controllers `ProductController` (singular, per namespace), services `{Domain}Service`, requests `StoreProductRequest/UpdateProductRequest`, resources `ProductResource/ProductListResource` (use a slim list resource for grids).
@@ -718,10 +740,10 @@ TanStack Query defaults (`lib/query-client.js`): `staleTime` 60 s (catalog) / 5 
 
 ### 11.3 Axios & errors (`lib/axios.js`, `lib/api-error.js`)
 
-- One instance: `baseURL: process.env.NEXT_PUBLIC_API_BASE_URL`, `withCredentials: true`, `Accept: application/json`, 20 s timeout.
+- One instance: `baseURL: process.env.NEXT_PUBLIC_API_BASE_URL`, `Accept: application/json`, 20 s timeout. Same origin, so the browser sends the refresh cookie without extra options.
 - Response interceptor normalises failures into `ApiError { status, code, message, errors, details }`.
 - `getErrorMessage(error)` for toasts; `applyServerErrors(form, error)` maps `errors` onto React Hook Form fields on 422.
-- 419 → refresh CSRF + retry once; 401 → invalidate `me`, redirect to `/login?redirect=…` (or `/admin/login`) if on a guarded route; 429 → friendly toast; network error → "Không thể kết nối máy chủ".
+- 401 → refresh the access token and retry once (§9.2); if that fails, invalidate `me`, redirect to `/login?redirect=…` (or `/admin/login`) if on a guarded route; 429 → friendly toast; network error → "Không thể kết nối máy chủ".
 - File downloads (CSV): `responseType: 'blob'`, helper `downloadBlob(blob, filename)`.
 
 ### 11.4 State management
@@ -743,7 +765,7 @@ React Hook Form + Zod resolver. Schemas live in each feature's `schemas.js`; err
 **Account** `(account)` (guarded): `/account/profile` · `/account/orders` · `/account/orders/[code]` · `/account/wishlist` · `/account/reviews`
 **Admin** `(admin)/admin`: `/admin/login` · `/admin` (dashboard) · `/admin/categories` · `/admin/brands` · `/admin/products` (+ `/new`, `/[id]/edit`) · `/admin/post-categories` · `/admin/posts` (+ `/new`, `/[id]/edit`) · `/admin/pages` · `/admin/menu-items` · `/admin/banners` · `/admin/orders` · `/admin/orders/[id]` · `/admin/members` · `/admin/members/[id]` · `/admin/reviews` · `/admin/promotions` · `/admin/contacts` · `/admin/stock` (inventory) · `/admin/stock/documents` · `/admin/stock/imports/new` · `/admin/stock/exports/new` · `/admin/stock/movements` · `/admin/settings`
 
-Guarding: `src/proxy.js` redirects requests to `/account/*` and `/admin/*` (except `/admin/login`) when the session cookie (`techstore_session`) is absent — this is only a UX shortcut; the **real** checks are API 401/403 plus client-side guards in the `(account)` and `(admin)` layouts (call `useMe()`, redirect if not logged in / not admin). Unknown/hidden resources → `not-found.js`.
+Guarding: client-side guards in the `(account)` and `(admin)` layouts (wait for the startup refresh, then call `useMe()`, redirect if not logged in / not admin); the **real** checks are API 401/403. No `src/proxy.js` guard: the refresh cookie is scoped to `/api/v1/auth`, so page requests do not carry it. Server Components fetch public data only. Unknown/hidden resources → `not-found.js`.
 
 ---
 
@@ -788,7 +810,7 @@ Guarding: `src/proxy.js` redirects requests to `/account/*` and `/admin/*` (exce
 | --- | --- |
 | **Vietnam address (provinces.open-api.vn v2)** | `features/address/api.js`: provinces list from `${NEXT_PUBLIC_PROVINCES_API_URL}/p/`; wards for a province from `/p/{code}?depth=2` (v2 is **Province → Ward**, no district level; the all-in-one `/?depth=2` response is large, avoid it). Cache with `staleTime: Infinity`, `gcTime: 24h`. **Verify the exact response shape in the browser before coding.** Persist `province_code/name`, `ward_code/name` on the order and user profile. If the API is unreachable, `ProvinceWardSelect` degrades to free-text inputs. |
 | **VietQR** | `PaymentInstructionService` builds `https://img.vietqr.io/image/{bank_code}-{account_no}-compact2.png?amount={grand_total}&addInfo={order_code}&accountName={urlencoded}`. Render with a plain `<img>` (not `next/image`). Admin selects the bank in Settings (optionally populated from `https://api.vietqr.io/v2/banks`; fall back to a static list in `lib/constants/banks.js`). |
-| **Google login** | Socialite `google` driver, stateful, routes in `web.php` (see §9.2). |
+| **Google login** | Socialite `google` driver, `stateless()` with a `state` cookie, API routes (see §9.2). |
 | **Email** | Laravel Mail → Mailpit in dev; Brevo/Resend SMTP in production; always queued. |
 | **Images** | Local `public` disk, abstracted by `FILESYSTEM_DISK`; switchable to S3-compatible storage later with no code changes. |
 
@@ -797,7 +819,7 @@ Guarding: `src/proxy.js` redirects requests to `/account/*` and `/admin/*` (exce
 ## 14. Security, performance, SEO
 
 **Security**
-- Cookie-based Sanctum SPA auth only; never store tokens in JS-accessible storage. Cookies `HttpOnly`, `SameSite=Lax`, `Secure` in production. Regenerate the session on login.
+- Access token + refresh token (§9.2). Never store either token in JS-accessible storage: access token in memory, refresh token in an HttpOnly, `SameSite=Lax` cookie (`Secure` in production). Store only token hashes, rotate refresh tokens and revoke the family on reuse. Keep the access token lifetime short.
 - Authorise everything server-side (policies, `admin` middleware). Never rely on hidden UI.
 - Mass-assignment safe models, validated inputs, purified HTML, re-encoded uploads, rate limits (§9.1), generic login errors, no user enumeration on forgot-password or OTP resend (always same response), OTPs hashed, expiring and attempt-limited (§7.15).
 - `next.config.mjs` `headers()`: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` minimal. Render user HTML only from backend-purified fields.
@@ -840,8 +862,8 @@ Guarding: `src/proxy.js` redirects requests to `/account/*` and `/admin/*` (exce
 ## 17. Testing & quality gates
 
 **Pest feature tests (required for):**
-- OTP: register gives no session; correct code verifies, logs in and merges the cart; wrong, expired, reused and replaced codes rejected; attempt limit and resend limits; unverified login blocked; reset by OTP removes sessions; unknown email gets the same response; Google linking to an unverified account clears its password.
-- Auth: register/login/logout, locked account blocked + sessions removed, admin endpoints forbidden for customers (403) and guests (401), admin login rejects customers.
+- OTP: register gives no token; correct code verifies, logs in and merges the cart; wrong, expired, reused and replaced codes rejected; attempt limit and resend limits; unverified login blocked; reset by OTP revokes all tokens; unknown email gets the same response; Google linking to an unverified account clears its password.
+- Auth: register/login/logout, locked account blocked + tokens revoked, access token expiry, refresh rotation and reuse detection, password change signs out other devices, admin endpoints forbidden for customers (403) and guests (401), admin login rejects customers.
 - Cart: guest cart via cookie, add/update/remove, stock cap, merge on login, issues for inactive/out-of-stock products.
 - Checkout: success path (totals, snapshots, stock decrement, movements, history, cart cleared), insufficient stock (nothing written), each promotion rule, shipping threshold, guest vs member, tampered prices ignored.
 - Orders: member cancels own `pending` order only, stock restored once, coupon released, other user's order → 403/404, admin transitions (forward-only, cancel rules, COD auto-paid on completion), guest lookup (code + phone, throttled).
@@ -908,8 +930,8 @@ Manual QA checklist: golden path (browse → filter → add to cart → checkout
 
 ## 19. Implementation roadmap (follow in order; each phase ends green on §17 gates)
 
-1. **Scaffold & foundations** — repo, tooling, env, Laravel + Next.js install, shadcn theme (tokens, font, dark mode), Axios/Query providers, `ApiResponse`, exception rendering, `BusinessException`, lang `vi`, `Filterable`/`HasSlug`, Pest setup, CI-like scripts, `proxy.js`, Next rewrites verified with a `/api/v1/ping`.
-2. **Auth & accounts** — migrations/models for users, Sanctum SPA flow, register/login/logout/me, `OtpService`, email verification and forgot/reset by OTP (Mailpit), admin login, locked-account handling, Google OAuth, frontend auth pages + guards. Tests.
+1. **Scaffold & foundations** — repo, tooling, env, Laravel + Next.js install, shadcn theme (tokens, font, dark mode), Axios/Query providers, `ApiResponse`, exception rendering, `BusinessException`, lang `vi`, `Filterable`/`HasSlug`, Pest setup, CI-like scripts, Next rewrites verified with a `/api/v1/ping`.
+2. **Auth & accounts** — migrations/models for users, access/refresh token flow, register/login/refresh/logout/me, `OtpService`, email verification and forgot/reset by OTP (Mailpit), admin login, locked-account handling, Google OAuth, frontend auth pages + guards. Tests.
 3. **Settings, uploads, catalog (admin + public)** — settings, `UploadService`, categories, brands, products (images, specs), visibility scope; admin CRUD UIs (generic `DataTable` + CRUD hooks first); public catalog endpoints. Tests.
 4. **Storefront catalog UI** — header/mega-menu/search autocomplete, home, listing + filters, product detail (SSR + client refresh), SEO metadata, recently viewed.
 5. **Cart → checkout → orders** — cart service + merge, promotions, `StockService`, `CheckoutService`, order state machine, emails, address selects, VietQR, success page, guest lookup, member orders/cancel. Admin orders + promotions UIs. Exhaustive tests.
