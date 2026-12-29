@@ -5,6 +5,8 @@ use App\Http\Controllers\Api\V1\Auth\LoginController;
 use App\Http\Controllers\Api\V1\Auth\RefreshController;
 use App\Http\Controllers\Api\V1\Auth\RegisterController;
 use App\Http\Controllers\Api\V1\Storefront\CartController;
+use App\Http\Controllers\Api\V1\Storefront\OrderController;
+use App\Http\Controllers\Api\V1\Storefront\PromotionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('auth')->name('auth.')->group(function (): void {
@@ -36,4 +38,17 @@ Route::middleware(['auth.optional', 'active'])->prefix('cart')->name('cart.')->g
     Route::delete('/items/{productId}', [CartController::class, 'destroy'])
         ->where('productId', '[0-9]{1,18}')
         ->name('items.destroy');
+});
+
+Route::post('/promotions/validate', [PromotionController::class, 'validateCode'])
+    ->middleware(['auth.optional', 'active'])
+    ->name('promotions.validate');
+
+Route::prefix('orders')->name('orders.')->group(function (): void {
+    Route::post('/', [OrderController::class, 'store'])
+        ->middleware(['auth.optional', 'active', 'throttle:checkout'])
+        ->name('store');
+    Route::post('/lookup', [OrderController::class, 'lookup'])
+        ->middleware('throttle:order-lookup')
+        ->name('lookup');
 });

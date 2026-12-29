@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Auth\LogoutController;
+use App\Http\Controllers\Api\V1\Member\OrderController as MemberOrderController;
 use App\Http\Controllers\Api\V1\Member\PasswordController;
 use App\Http\Controllers\Api\V1\Member\ProfileController;
 use Illuminate\Support\Facades\Route;
@@ -19,4 +20,8 @@ Route::middleware(['auth:sanctum', 'active'])->prefix('me')->name('me.')->group(
     Route::put('/password', [PasswordController::class, 'update'])
         ->middleware('throttle:otp-verify')
         ->name('password.update');
+
+    Route::get('/orders', [MemberOrderController::class, 'index'])->name('orders.index');
+    Route::get('/orders/{code}', [MemberOrderController::class, 'show'])->name('orders.show');
+    Route::post('/orders/{code}/cancel', [MemberOrderController::class, 'cancel'])->name('orders.cancel');
 });
