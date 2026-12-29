@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Member\ChangePasswordRequest;
 use App\Services\ProfileService;
 use App\Support\ApiResponse;
+use App\Support\AuthResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,13 +23,12 @@ class PasswordController extends Controller
 
     public function update(ChangePasswordRequest $request): JsonResponse
     {
-        $this->profileService->changePassword(
+        $tokens = $this->profileService->changePassword(
             $request->user(),
             $request->validated('otp'),
             $request->validated('password'),
-            $request->session(),
         );
 
-        return ApiResponse::ok(message: 'Đổi mật khẩu thành công.');
+        return AuthResponse::tokens($tokens, 'Đổi mật khẩu thành công.');
     }
 }

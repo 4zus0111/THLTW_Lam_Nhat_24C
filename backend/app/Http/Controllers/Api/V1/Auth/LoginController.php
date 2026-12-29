@@ -4,17 +4,17 @@ namespace App\Http\Controllers\Api\V1\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
-use App\Http\Resources\UserResource;
 use App\Services\AuthService;
-use App\Support\ApiResponse;
+use App\Support\AuthResponse;
+use App\Support\RefreshCookie;
 use Illuminate\Http\JsonResponse;
 
 class LoginController extends Controller
 {
     public function __invoke(LoginRequest $request, AuthService $authService): JsonResponse
     {
-        $user = $authService->login($request->validated(), $request->session());
+        $tokens = $authService->login($request->validated(), RefreshCookie::read($request));
 
-        return ApiResponse::ok(new UserResource($user), 'Đăng nhập thành công.');
+        return AuthResponse::tokens($tokens, 'Đăng nhập thành công.');
     }
 }

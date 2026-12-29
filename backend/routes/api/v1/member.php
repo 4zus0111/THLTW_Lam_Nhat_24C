@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Route;
 
 // No "active" middleware: a locked account must still be able to log out.
 Route::post('/auth/logout', LogoutController::class)
-    ->middleware(['stateful', 'auth:sanctum'])
+    ->middleware('auth:sanctum')
     ->name('auth.logout');
 
 Route::middleware(['auth:sanctum', 'active'])->prefix('me')->name('me.')->group(function (): void {
@@ -17,6 +17,6 @@ Route::middleware(['auth:sanctum', 'active'])->prefix('me')->name('me.')->group(
         ->middleware('throttle:otp-resend')
         ->name('password.otp');
     Route::put('/password', [PasswordController::class, 'update'])
-        ->middleware(['stateful', 'throttle:otp-verify'])
+        ->middleware('throttle:otp-verify')
         ->name('password.update');
 });

@@ -24,6 +24,7 @@ class AppServiceProvider extends ServiceProvider
     {
         RateLimiter::for('login', fn (Request $request): Limit => Limit::perMinute(5)
             ->by(mb_strtolower($request->string('email')->trim()->toString()).'|'.$request->ip()));
+        RateLimiter::for('token-refresh', fn (Request $request): Limit => Limit::perMinute(30)->by($request->ip()));
         RateLimiter::for('register', fn (Request $request): Limit => Limit::perMinute(5)->by($request->ip()));
         RateLimiter::for('otp-verify', fn (Request $request): Limit => Limit::perMinute(10)->by($request->ip()));
         RateLimiter::for('otp-resend', fn (Request $request): Limit => Limit::perMinute(3)->by($request->ip()));

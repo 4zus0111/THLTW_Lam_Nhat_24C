@@ -17,7 +17,7 @@ class AdminProductSoftDeleteTest extends TestCase
     {
         parent::setUp();
 
-        $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']));
+        $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']), 'sanctum');
     }
 
     public function test_trashed_lists_only_soft_deleted_products(): void

@@ -5,9 +5,10 @@ namespace App\Http\Controllers\Api\V1\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\ResendOtpRequest;
 use App\Http\Requests\Auth\VerifyEmailRequest;
-use App\Http\Resources\UserResource;
 use App\Services\AuthService;
 use App\Support\ApiResponse;
+use App\Support\AuthResponse;
+use App\Support\RefreshCookie;
 use Illuminate\Http\JsonResponse;
 
 class EmailVerificationController extends Controller
@@ -16,13 +17,13 @@ class EmailVerificationController extends Controller
 
     public function verify(VerifyEmailRequest $request): JsonResponse
     {
-        $user = $this->authService->verifyEmail(
+        $tokens = $this->authService->verifyEmail(
             $request->validated('email'),
             $request->validated('otp'),
-            $request->session(),
+            RefreshCookie::read($request),
         );
 
-        return ApiResponse::ok(new UserResource($user), 'Xác minh email thành công.');
+        return AuthResponse::tokens($tokens, 'Xác minh email thành công.');
     }
 
     public function resend(ResendOtpRequest $request): JsonResponse

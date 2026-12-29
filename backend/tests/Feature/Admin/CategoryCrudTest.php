@@ -190,6 +190,6 @@ class CategoryCrudTest extends TestCase
 
     private function actingAsAdmin(): static
     {
-        return $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']));
+        return $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']), 'sanctum');
     }
 }

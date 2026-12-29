@@ -5,13 +5,15 @@ namespace App\Services;
 use App\Enums\OtpPurpose;
 use App\Exceptions\BusinessException;
 use App\Models\User;
-use Illuminate\Contracts\Session\Session;
+use App\Support\TokenPair;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class ProfileService
 {
-    public function __construct(private OtpService $otpService) {}
+    public function __construct(
+        private OtpService $otpService,
+        private TokenService $tokenService,
+    ) {}
 
     /**
      * @param  array<string, string|null>  $data
@@ -34,23 +36,19 @@ class ProfileService
     }
 
     /**
-     * Set the new password and sign out every other session of this user.
+     * Set the new password, revoke every token of this user and give this device a new pair.
      *
      * @throws BusinessException
      */
-    public function changePassword(User $user, string $code, string $password, Session $session): void
+    public function changePassword(User $user, string $code, string $password): TokenPair
     {
         $this->otpService->verify($user->email, OtpPurpose::ChangePassword, $code);
 
-        $session->regenerate(destroy: true);
+        return DB::transaction(function () use ($user, $password): TokenPair {
+            $user->forceFill(['password' => $password])->save();
+            $this->tokenService->revokeAll($user);
 
-        DB::transaction(function () use ($user, $password, $session): void {
-            $user->forceFill(['password' => $password, 'remember_token' => Str::random(60)])->save();
-
-            DB::table(config('session.table'))
-                ->where('user_id', $user->id)
-                ->where('id', '!=', $session->getId())
-                ->delete();
+            return $this->tokenService->issue($user);
         });
     }
 }

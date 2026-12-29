@@ -5,9 +5,9 @@ namespace Tests\Feature\Member;
 use App\Enums\OtpPurpose;
 use App\Mail\OtpMail;
 use App\Models\User;
+use App\Services\TokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -21,7 +21,6 @@ class ProfileTest extends TestCase
         parent::setUp();
 
         Mail::fake();
-        $this->withHeader('Origin', 'http://localhost:3000');
     }
 
     public function test_guest_cannot_use_member_endpoints(): void
@@ -34,7 +33,7 @@ class ProfileTest extends TestCase
 
     public function test_locked_member_is_rejected(): void
     {
-        $this->actingAs(User::factory()->locked()->create())
+        $this->actingAs(User::factory()->locked()->create(), 'sanctum')
             ->getJson('/api/v1/me')
             ->assertForbidden()
             ->assertJsonPath('code', 'ACCOUNT_LOCKED');
@@ -44,7 +43,7 @@ class ProfileTest extends TestCase
     {
         $user = User::factory()->create(['email' => 'a@example.com'])->refresh();
 
-        $this->actingAs($user)->getJson('/api/v1/me')
+        $this->actingAs($user, 'sanctum')->getJson('/api/v1/me')
             ->assertOk()
             ->assertJsonPath('data.email', 'a@example.com')
             ->assertJsonMissingPath('data.password');
@@ -72,29 +71,39 @@ class ProfileTest extends TestCase
     {
         User::factory()->create()->forceFill(['phone' => '0912345678'])->save();
 
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'sanctum');
 
         $this->putJson('/api/v1/me', ['name' => 'A', 'phone' => '123'])->assertJsonValidationErrorFor('phone');
         $this->putJson('/api/v1/me', ['name' => 'A', 'phone' => '0912345678'])->assertJsonValidationErrorFor('phone');
         $this->putJson('/api/v1/me', ['name' => 'A', 'province_code' => null])->assertJsonValidationErrorFor('ward_code');
     }
 
-    public function test_member_changes_password_with_emailed_otp_and_other_sessions_end(): void
+    public function test_member_changes_password_with_emailed_otp_and_other_devices_are_signed_out(): void
     {
         $user = User::factory()->create();
-        $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'password'])->assertOk();
-        DB::table('sessions')->insert(['id' => 'other-device', 'user_id' => $user->id, 'payload' => '', 'last_activity' => time()]);
+        $tokenService = app(TokenService::class);
+        $current = $tokenService->issue($user);
+        $other = $tokenService->issue($user);
 
+        $this->withToken($current->accessToken);
         $code = $this->requestCode($user);
 
-        $this->putJson('/api/v1/me/password', $this->payload($code))->assertOk();
+        $response = $this->putJson('/api/v1/me/password', $this->payload($code))
+            ->assertOk()
+            ->assertCookie('techstore_refresh');
 
         $this->assertTrue(Hash::check('matkhaumoi1', $user->refresh()->password));
-        $this->assertDatabaseMissing('sessions', ['id' => 'other-device']);
+        $this->assertDatabaseCount('refresh_tokens', 1);
+        $this->assertDatabaseCount('personal_access_tokens', 1);
 
-        // Re-resolve the guard from the session: this device stays signed in.
+        foreach ([$current->accessToken, $other->accessToken] as $revoked) {
+            Auth::forgetGuards();
+            $this->withToken($revoked)->getJson('/api/v1/me')->assertUnauthorized();
+        }
+
+        // This device stays signed in with the new token.
         Auth::forgetGuards();
-        $this->getJson('/api/v1/me')->assertOk();
+        $this->withToken($response->json('data.access_token'))->getJson('/api/v1/me')->assertOk();
 
         // A code works once.
         $this->putJson('/api/v1/me/password', [
@@ -107,7 +116,7 @@ class ProfileTest extends TestCase
     public function test_invalid_password_payload_does_not_consume_the_code(): void
     {
         $user = User::factory()->create();
-        $this->actingAs($user);
+        $this->actingAs($user, 'sanctum');
         $code = $this->requestCode($user);
 
         $this->putJson('/api/v1/me/password', [
@@ -121,7 +130,7 @@ class ProfileTest extends TestCase
     public function test_wrong_code_keeps_the_old_password(): void
     {
         $user = User::factory()->create();
-        $this->actingAs($user);
+        $this->actingAs($user, 'sanctum');
         $code = $this->requestCode($user);
 
         $this->putJson('/api/v1/me/password', $this->payload($code === '000000' ? '111111' : '000000'))
@@ -134,7 +143,7 @@ class ProfileTest extends TestCase
 
     public function test_code_cannot_be_requested_again_within_a_minute(): void
     {
-        $this->actingAs(User::factory()->create());
+        $this->actingAs(User::factory()->create(), 'sanctum');
 
         $this->postJson('/api/v1/me/password/otp')->assertOk();
         $this->postJson('/api/v1/me/password/otp')->assertTooManyRequests();
