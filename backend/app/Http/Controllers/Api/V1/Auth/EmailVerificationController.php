@@ -8,6 +8,7 @@ use App\Http\Requests\Auth\VerifyEmailRequest;
 use App\Services\AuthService;
 use App\Support\ApiResponse;
 use App\Support\AuthResponse;
+use App\Support\CartCookie;
 use App\Support\RefreshCookie;
 use Illuminate\Http\JsonResponse;
 
@@ -21,9 +22,10 @@ class EmailVerificationController extends Controller
             $request->validated('email'),
             $request->validated('otp'),
             RefreshCookie::read($request),
+            CartCookie::read($request),
         );
 
-        return AuthResponse::tokens($tokens, 'Xác minh email thành công.');
+        return CartCookie::forgetAfterMerge($request, AuthResponse::tokens($tokens, 'Xác minh email thành công.'));
     }
 
     public function resend(ResendOtpRequest $request): JsonResponse

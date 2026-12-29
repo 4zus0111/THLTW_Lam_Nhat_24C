@@ -1,0 +1,39 @@
+<?php
+
+namespace App\Models;
+
+use Database\Factories\CartFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * Belongs to a member (user_id) or to a guest (token), never both.
+ */
+class Cart extends Model
+{
+    /** @use HasFactory<CartFactory> */
+    use HasFactory;
+
+    protected $fillable = [
+        'user_id',
+        'token',
+        'last_activity_at',
+    ];
+
+    protected function casts(): array
+    {
+        return ['last_activity_at' => 'datetime'];
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(CartItem::class)->orderBy('id');
+    }
+}

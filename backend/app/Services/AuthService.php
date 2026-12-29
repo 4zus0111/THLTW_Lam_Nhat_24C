@@ -15,6 +15,7 @@ class AuthService
     public function __construct(
         private OtpService $otpService,
         private TokenService $tokenService,
+        private CartService $cartService,
     ) {}
 
     /**
@@ -36,7 +37,7 @@ class AuthService
      *
      * @throws BusinessException
      */
-    public function login(array $credentials, ?string $previousRefreshToken = null): TokenPair
+    public function login(array $credentials, ?string $previousRefreshToken = null, ?string $cartToken = null): TokenPair
     {
         $guard = Auth::guard('web');
 
@@ -55,13 +56,13 @@ class AuthService
             throw new BusinessException('EMAIL_NOT_VERIFIED', 'Vui lòng xác minh email trước khi đăng nhập.', 403);
         }
 
-        return $this->startLogin($user, $previousRefreshToken);
+        return $this->startLogin($user, $previousRefreshToken, $cartToken);
     }
 
     /**
      * @throws BusinessException
      */
-    public function verifyEmail(string $email, string $code, ?string $previousRefreshToken = null): TokenPair
+    public function verifyEmail(string $email, string $code, ?string $previousRefreshToken = null, ?string $cartToken = null): TokenPair
     {
         $this->otpService->verify($email, OtpPurpose::VerifyEmail, $code);
 
@@ -77,7 +78,7 @@ class AuthService
             $user->forceFill(['email_verified_at' => now()])->save();
         }
 
-        return $this->startLogin($user, $previousRefreshToken);
+        return $this->startLogin($user, $previousRefreshToken, $cartToken);
     }
 
     /**
@@ -111,8 +112,10 @@ class AuthService
         }
     }
 
-    private function startLogin(User $user, ?string $previousRefreshToken): TokenPair
+    private function startLogin(User $user, ?string $previousRefreshToken, ?string $cartToken): TokenPair
     {
+        $this->cartService->mergeGuestCart($user, $cartToken);
+
         // Signing in again on the same browser replaces the old login.
         $this->tokenService->revokeByRefreshToken($previousRefreshToken);
 

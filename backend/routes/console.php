@@ -16,3 +16,4 @@ Schedule::call(fn () => EmailOtp::query()->where('updated_at', '<', now()->subDa
 
 Schedule::command('model:prune', ['--model' => [RefreshToken::class]])->daily();
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
+Schedule::command('carts:prune-stale')->daily();

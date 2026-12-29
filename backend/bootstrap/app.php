@@ -3,6 +3,7 @@
 use App\Exceptions\BusinessException;
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsureAdmin;
+use App\Http\Middleware\ResolveOptionalUser;
 use App\Support\ApiResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'admin' => EnsureAdmin::class,
             'active' => EnsureAccountActive::class,
+            'auth.optional' => ResolveOptionalUser::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
