@@ -6,12 +6,16 @@ use App\Enums\OtpPurpose;
 use App\Enums\UserStatus;
 use App\Exceptions\BusinessException;
 use App\Models\User;
-use Illuminate\Contracts\Session\Session;
+use App\Support\TokenPair;
 use Illuminate\Support\Facades\Auth;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthService
 {
-    public function __construct(private OtpService $otpService) {}
+    public function __construct(
+        private OtpService $otpService,
+        private TokenService $tokenService,
+    ) {}
 
     /**
      * Create an unverified account and email its code. Does not log in.
@@ -32,7 +36,7 @@ class AuthService
      *
      * @throws BusinessException
      */
-    public function login(array $credentials, Session $session): User
+    public function login(array $credentials, ?string $previousRefreshToken = null): TokenPair
     {
         $guard = Auth::guard('web');
 
@@ -51,13 +55,13 @@ class AuthService
             throw new BusinessException('EMAIL_NOT_VERIFIED', 'Vui lòng xác minh email trước khi đăng nhập.', 403);
         }
 
-        return $this->startSession($user, $session);
+        return $this->startLogin($user, $previousRefreshToken);
     }
 
     /**
      * @throws BusinessException
      */
-    public function verifyEmail(string $email, string $code, Session $session): User
+    public function verifyEmail(string $email, string $code, ?string $previousRefreshToken = null): TokenPair
     {
         $this->otpService->verify($email, OtpPurpose::VerifyEmail, $code);
 
@@ -73,7 +77,7 @@ class AuthService
             $user->forceFill(['email_verified_at' => now()])->save();
         }
 
-        return $this->startSession($user, $session);
+        return $this->startLogin($user, $previousRefreshToken);
     }
 
     /**
@@ -86,11 +90,18 @@ class AuthService
         $this->otpService->send($email, OtpPurpose::VerifyEmail, deliver: $needsCode);
     }
 
-    public function logout(Session $session): void
+    /**
+     * End this device's login, identified by the access token and/or the refresh cookie.
+     */
+    public function logout(User $user, ?string $refreshToken): void
     {
-        Auth::guard('web')->logout();
-        $session->invalidate();
-        $session->regenerateToken();
+        $accessToken = $user->currentAccessToken();
+
+        if ($accessToken instanceof PersonalAccessToken) {
+            $this->tokenService->revokeFamily($user->id, $accessToken->name);
+        }
+
+        $this->tokenService->revokeByRefreshToken($refreshToken);
     }
 
     private function ensureNotLocked(User $user): void
@@ -100,11 +111,11 @@ class AuthService
         }
     }
 
-    private function startSession(User $user, Session $session): User
+    private function startLogin(User $user, ?string $previousRefreshToken): TokenPair
     {
-        Auth::guard('web')->login($user);
-        $session->regenerate();
+        // Signing in again on the same browser replaces the old login.
+        $this->tokenService->revokeByRefreshToken($previousRefreshToken);
 
-        return $user;
+        return $this->tokenService->issue($user);
     }
 }

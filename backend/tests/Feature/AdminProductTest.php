@@ -17,7 +17,7 @@ class AdminProductTest extends TestCase
     {
         $this->getJson('/api/v1/admin/products')->assertUnauthorized();
 
-        $this->actingAs(User::factory()->create(['role' => 'customer']))
+        $this->actingAs(User::factory()->create(['role' => 'customer']), 'sanctum')
             ->getJson('/api/v1/admin/products')
             ->assertForbidden();
     }
@@ -124,6 +124,6 @@ class AdminProductTest extends TestCase
 
     private function actingAsAdmin(): static
     {
-        return $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']));
+        return $this->actingAs(User::factory()->create(['role' => 'admin', 'status' => 'active']), 'sanctum');
     }
 }

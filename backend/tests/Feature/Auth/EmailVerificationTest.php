@@ -18,7 +18,6 @@ class EmailVerificationTest extends TestCase
         parent::setUp();
 
         Mail::fake();
-        $this->withHeader('Origin', 'http://localhost:3000');
     }
 
     public function test_correct_code_verifies_and_logs_in_once(): void
@@ -26,9 +25,12 @@ class EmailVerificationTest extends TestCase
         $user = User::factory()->unverified()->create();
         $code = $this->requestCode($user->email);
 
-        $this->verify($user->email, $code)->assertOk()->assertJsonPath('data.id', $user->id);
+        $this->verify($user->email, $code)
+            ->assertOk()
+            ->assertJsonPath('data.user.id', $user->id)
+            ->assertJsonStructure(['data' => ['access_token', 'expires_in']])
+            ->assertCookie('techstore_refresh');
 
-        $this->assertAuthenticatedAs($user, 'web');
         $this->assertNotNull($user->fresh()->email_verified_at);
         $this->verify($user->email, $code)->assertJsonPath('code', 'OTP_INVALID');
     }
